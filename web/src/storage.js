@@ -1,5 +1,6 @@
 const NAME = "neogeo-rust";
 const STORE = "local";
+const LIBRARY = "library";
 const pending = new Map();
 const deviceBaselines = new Map();
 
@@ -7,8 +8,8 @@ function isDevice(key) {
   return key === "card" || key.startsWith("backup:");
 }
 
-function isStateList(key) {
-  return key.startsWith("states:");
+function isEditedList(key) {
+  return key === LIBRARY || key.startsWith("states:");
 }
 
 function sameBytes(a, b) {
@@ -29,6 +30,16 @@ function editStates(stored, changes, atCapacity = () => {}) {
     }
   }
   return states;
+}
+
+function editList(key, stored, changes, atCapacity) {
+  if (key !== LIBRARY) return editStates(stored, changes, atCapacity);
+  let games = stored ?? [];
+  for (const { game, name } of changes) {
+    games = games.filter(entry => entry.game !== game);
+    if (name !== undefined) games.unshift({ game, name });
+  }
+  return games;
 }
 
 export class DeviceConflict extends Error {
@@ -65,13 +76,13 @@ function database() {
 }
 
 export async function get(key) {
-  if (!isStateList(key) && pending.has(key)) return pending.get(key);
+  if (!isEditedList(key) && pending.has(key)) return pending.get(key);
   const db = await database();
   return new Promise((resolve, reject) => {
     const request = db.transaction(STORE).objectStore(STORE).get(key);
     request.onsuccess = () => {
-      if (isStateList(key)) {
-        resolve(editStates(request.result, pending.get(key) ?? []));
+      if (isEditedList(key)) {
+        resolve(editList(key, request.result, pending.get(key) ?? []));
         return;
       }
       if (pending.has(key)) {
@@ -87,6 +98,12 @@ export async function get(key) {
 
 export function stage(key, data) {
   pending.set(key, data);
+}
+
+export function stageGame(game, file, name) {
+  // Stage the file alongside its library edit so both commit together.
+  pending.set(`game:${game}`, file);
+  pending.set(LIBRARY, [...(pending.get(LIBRARY) ?? []), { game, name }]);
 }
 
 export function stageState(key, change) {
@@ -107,10 +124,13 @@ export function flush() {
       transaction.onabort = () => reject(transaction.error);
       try {
         for (const [key, data] of batch) {
-          if (isStateList(key)) {
+          if (isEditedList(key)) {
             // Serialize each edit with other tabs in the same read/write transaction.
             const list = store.get(key);
-            list.onsuccess = () => store.put(editStates(list.result, data, () => { stateLimit = true; }), key);
+            list.onsuccess = () => {
+              const updated = editList(key, list.result, data, () => { stateLimit = true; });
+              store.put(updated, key);
+            };
             continue;
           }
           if (!isDevice(key)) {
@@ -136,7 +156,7 @@ export function flush() {
       if (conflicts.has(key)) continue;
       if (isDevice(key)) deviceBaselines.set(key, data);
       if (pending.get(key) === data) pending.delete(key);
-      else if (isStateList(key)) pending.set(key, pending.get(key).slice(data.length));
+      else if (isEditedList(key)) pending.set(key, pending.get(key).slice(data.length));
     }
     if (stateLimit) throw new StateLimit();
     if (conflicts.size) throw new DeviceConflict();

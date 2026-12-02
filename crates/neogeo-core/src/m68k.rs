@@ -540,6 +540,7 @@ impl M68k {
             0x4ac8..=0x4acf
             | 0x4afa..=0x4aff
             | 0x4e40..=0x4e4f
+            | 0x4e74 // RTD requires a 68010 or later.
             | 0xa000..=0xafff
             | 0xf000..=0xffff => {
                 let (vector, saved_pc) = match op {
@@ -1270,7 +1271,7 @@ mod tests {
 
     #[test]
     fn illegal_encodings_enter_vector_four_with_the_faulting_pc() {
-        for opcode in [0x7100, 0x4afa, 0x4afc, 0x4ac8] {
+        for opcode in [0x7100, 0x4afa, 0x4afc, 0x4ac8, 0x4e74] {
             let mut bus = TestBus::fixture(&[opcode]);
             bus.long(4 * 4, 0x180);
             let mut cpu = M68k::reset(&mut bus).unwrap();

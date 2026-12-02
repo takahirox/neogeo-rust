@@ -132,9 +132,11 @@ impl Ym2610 {
                 self.envelope_steps = 0;
             }
             (0, 0x10) => {
+                // Clearing REPEAT with START still set lets the current pass finish.
+                let finishing_repeat = self.b.active && previous & 0x10 != 0 && value & 0x10 == 0;
                 if value & 1 != 0 {
                     self.b.active = false;
-                } else if value & 0x80 != 0 {
+                } else if value & 0x80 != 0 && !finishing_repeat {
                     self.start_b();
                 }
             }
@@ -452,6 +454,36 @@ mod tests {
             assert_eq!(b.value, want_b);
         }
     }
+
+    #[test]
+    fn cancelling_adpcm_b_repeat_finishes_the_current_pass() {
+        let mut chip = Ym2610::default();
+        let rom = [0x11; 512];
+        // One nibble per 864 master clocks. Play the second 256-byte block.
+        set(&mut chip, 0x1a, 0x80);
+        set(&mut chip, 0x12, 1);
+        set(&mut chip, 0x14, 1);
+        set(&mut chip, 0x10, 0x90);
+        chip.tick(9 * 864 + 100, 24_000_000, &[], &rom);
+        assert_eq!(chip.b.nibble, 521);
+        let decoder = (chip.b.value, chip.b.step, chip.b_clock);
+
+        set(&mut chip, 0x10, 0x80);
+        assert_eq!(chip.b.nibble, 521);
+        assert_eq!((chip.b.value, chip.b.step, chip.b_clock), decoder);
+        assert!(chip.b.active);
+        chip.tick((512 - 9) * 864 - 100, 24_000_000, &[], &rom);
+        assert_eq!(chip.b.nibble, 1024);
+        assert_eq!(chip.read(2), 0);
+        chip.tick(864, 24_000_000, &[], &rom);
+        assert!(!chip.b.active);
+        assert_eq!(chip.b.nibble, 1024);
+        assert_eq!(chip.read(2), 0x80);
+        chip.tick(864, 24_000_000, &[], &rom);
+        assert!(!chip.b.active);
+        assert_eq!(chip.b.nibble, 1024);
+    }
+
     #[test]
     fn fm_uses_the_key_envelope_frequency_and_stereo_route() {
         let mut chip = Ym2610::default();

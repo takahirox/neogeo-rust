@@ -127,9 +127,7 @@ impl Z80 {
         if nmi || (irq && self.iff1 && self.enable_delay == 0) {
             self.refresh();
             self.halted = false;
-            if nmi {
-                self.iff2 = self.iff1;
-            } else {
+            if !nmi {
                 self.iff2 = false;
             }
             self.iff1 = false;
@@ -955,6 +953,28 @@ mod tests {
         assert_eq!(&bus.memory[0xfffc..0xfffe], &[5, 0]);
         assert_eq!(cpu.step(&mut bus, false, true), Ok(14));
         assert_eq!(cpu.pc, 5);
+        assert_eq!(cpu.step(&mut bus, false, true), Ok(13));
+        assert_eq!(cpu.pc, 0x38);
+    }
+
+    #[test]
+    fn nested_nmis_preserve_interrupt_enable_through_both_returns() {
+        // LD SP,$FFFE; EI; NOP, with RETN at the NMI vector.
+        let mut bus = TestBus::fixture(&[0x31, 0xfe, 0xff, 0xfb, 0x00]);
+        bus.memory[0x66..0x68].copy_from_slice(&[0xed, 0x45]);
+        let mut cpu = Z80::default();
+        for _ in 0..3 {
+            cpu.step(&mut bus, false, false).unwrap();
+        }
+        for _ in 0..2 {
+            assert_eq!(cpu.step(&mut bus, true, false), Ok(11));
+            assert_eq!(cpu.pc, 0x66);
+        }
+        for return_pc in [0x66, 5] {
+            assert_eq!(cpu.step(&mut bus, false, false), Ok(14));
+            assert_eq!(cpu.pc, return_pc);
+        }
+        assert_eq!(cpu.sp, 0xfffe);
         assert_eq!(cpu.step(&mut bus, false, true), Ok(13));
         assert_eq!(cpu.pc, 0x38);
     }
