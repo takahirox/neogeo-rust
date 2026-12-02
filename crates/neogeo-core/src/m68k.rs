@@ -471,7 +471,7 @@ impl M68k {
             return Ok(4);
         }
         let pc = self.pc;
-        let trace = self.sr & 0x8000 != 0;
+        let mut trace_pending = self.sr & 0x8000 != 0;
         let op = match self.fetch(bus) {
             Ok(op) => op,
             Err(CpuFault::Alignment { address, write }) => {
@@ -480,7 +480,7 @@ impl M68k {
             }
             Err(error) => return Err(error),
         };
-        let cycles = match self.execute(bus, pc, op) {
+        let cycles = match self.execute(bus, pc, op, &mut trace_pending) {
             Ok(cycles) => cycles,
             Err(CpuFault::Alignment { address, write }) => {
                 self.address_error(bus, pc, op, (address, write), false)?;
@@ -488,14 +488,20 @@ impl M68k {
             }
             Err(error) => return Err(error),
         };
-        if trace && self.sr & 0x8000 != 0 {
+        if trace_pending {
             self.exception(bus, 9, self.pc, 0)?;
             return Ok(cycles + 34);
         }
         Ok(cycles)
     }
 
-    fn execute(&mut self, bus: &mut impl Bus, pc: u32, op: u16) -> Result<u32, CpuFault> {
+    fn execute(
+        &mut self,
+        bus: &mut impl Bus,
+        pc: u32,
+        op: u16,
+        trace_pending: &mut bool,
+    ) -> Result<u32, CpuFault> {
         let unsupported = CpuFault::Unsupported { pc, opcode: op };
         let ea = op & 63;
         let mode = ea >> 3;
@@ -509,6 +515,7 @@ impl M68k {
             0x4e70 | 0x4e72 | 0x4e73 | 0x007c | 0x027c | 0x0a7c | 0x46c0..=0x46fc
                 if self.sr & SUPERVISOR == 0 =>
             {
+                *trace_pending = false;
                 self.exception(bus, 8, pc, 0)?;
                 return Ok(34);
             }
@@ -537,19 +544,23 @@ impl M68k {
                 self.pc = self.pop(bus, Size::Long)?;
                 return Ok(20);
             }
-            0x4ac8..=0x4acf
+            0x4848..=0x484f // BKPT requires a 68010 or later.
+            | 0x4ac8..=0x4acf
             | 0x4afa..=0x4aff
-            | 0x4e40..=0x4e4f
             | 0x4e74 // RTD requires a 68010 or later.
             | 0xa000..=0xafff
             | 0xf000..=0xffff => {
-                let (vector, saved_pc) = match op {
-                    0xa000..=0xafff => (10, pc),
-                    0xf000..=0xffff => (11, pc),
-                    0x4e40..=0x4e4f => (32 + u32::from(op & 15), self.pc),
-                    _ => (4, pc),
+                let vector = match kind {
+                    0xa => 10,
+                    0xf => 11,
+                    _ => 4,
                 };
-                self.exception(bus, vector, saved_pc, 0)?;
+                *trace_pending = false;
+                self.exception(bus, vector, pc, 0)?;
+                return Ok(34);
+            }
+            0x4e40..=0x4e4f => {
+                self.exception(bus, 32 + u32::from(op & 15), self.pc, 0)?;
                 return Ok(34);
             }
             0x4e76 => {
@@ -586,6 +597,7 @@ impl M68k {
             }
             0x4e60..=0x4e6f => {
                 if self.sr & SUPERVISOR == 0 {
+                    *trace_pending = false;
                     self.exception(bus, 8, pc, 0)?;
                     return Ok(34);
                 }
@@ -644,6 +656,7 @@ impl M68k {
 
         if kind == 7 {
             if op & 0x0100 != 0 {
+                *trace_pending = false;
                 self.exception(bus, 4, pc, 0)?;
                 return Ok(34);
             }
@@ -1251,6 +1264,18 @@ mod tests {
     }
 
     #[test]
+    fn trace_wakes_stop_even_when_it_clears_the_trace_bit() {
+        let mut bus = TestBus::fixture(&[0x4e72, 0x2700]);
+        bus.long(9 * 4, 0x180);
+        let mut cpu = M68k::reset(&mut bus).unwrap();
+        cpu.set_sr(0xa700);
+        assert_eq!(cpu.step(&mut bus, 0), Ok(38));
+        assert_eq!((cpu.pc, cpu.sr, cpu.a[7]), (0x180, 0x2700, 0x6fa));
+        assert_eq!(&bus.memory[0x6fa..0x700], &[0x27, 0, 0, 0, 1, 4]);
+        assert!(!cpu.stopped);
+    }
+
+    #[test]
     fn dynamic_btst_reads_an_immediate_byte_and_only_changes_z() {
         // BTST D0,#1; BTST D0,#2; NOP. D0 is reduced modulo eight.
         let mut bus = TestBus::fixture(&[0x013c, 1, 0x013c, 2, 0x4e71]);
@@ -1271,13 +1296,16 @@ mod tests {
 
     #[test]
     fn illegal_encodings_enter_vector_four_with_the_faulting_pc() {
-        for opcode in [0x7100, 0x4afa, 0x4afc, 0x4ac8, 0x4e74] {
+        for opcode in [0x7100, 0x4afa, 0x4afc, 0x4ac8, 0x4e74]
+            .into_iter()
+            .chain(0x4848..=0x484f)
+        {
             let mut bus = TestBus::fixture(&[opcode]);
             bus.long(4 * 4, 0x180);
             let mut cpu = M68k::reset(&mut bus).unwrap();
             cpu.inactive_sp = 0x600;
             cpu.set_sr(0x8015);
-            assert_eq!(cpu.step(&mut bus, 0), Ok(34));
+            assert_eq!(cpu.step(&mut bus, 0), Ok(34), "opcode ${opcode:04x}");
             assert_eq!((cpu.pc, cpu.sr, cpu.a[7]), (0x180, 0x2015, 0x6fa));
             assert_eq!(cpu.inactive_sp, 0x600);
             assert_eq!(&bus.memory[0x6fa..0x700], &[0x80, 0x15, 0, 0, 1, 0]);
