@@ -100,6 +100,10 @@ export function stage(key, data) {
   pending.set(key, data);
 }
 
+export function pendingDevices() {
+  return Array.from(pending.keys()).filter(isDevice);
+}
+
 export function stageGame(game, file, name) {
   // Stage the file alongside its library edit so both commit together.
   pending.set(`game:${game}`, file);

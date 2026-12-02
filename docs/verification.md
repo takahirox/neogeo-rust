@@ -8,25 +8,27 @@ behavior remain unverified. See [machine limits](emulator.md#compatibility-limit
 
 ## Local commands and environment
 
-Run the [README setup and verification commands](../README.md#verify).
+The [README setup and verification commands](../README.md#build-and-run)
+were exercised in a fresh checkout with the review fixes applied.
 The local environment is Darwin arm64, Rust and Cargo 1.99.0, wasm-bindgen
 0.2.130, Node 26.12.1, npm 11.20.0, Python 3.13.13, Playwright 1.65.2,
-and headless Google Chrome 158.0.8127.89. Put the Rustup toolchain and
-wasm-bindgen CLI on `PATH` when Homebrew's Rust toolchain is also installed.
-The local Wasm builds used a linker wrapper to point `rust-lld` at the
-Rustup toolchain's LLVM library on macOS.
+and headless Google Chrome 158.0.8127.89 selected with `CHROMIUM_EXECUTABLE`.
+The documented `rust-lld` wrapper enabled both the locked Cargo Wasm build
+and the npm production build. The native runner emitted a `rust-objcopy`
+warning about `libLLVM.dylib` during debug-info stripping and completed
+both gameplay replays and the diagnostics successfully.
 
 | Criterion | Local evidence and remaining work |
 | --- | --- |
-| AC1 | Formatting, Clippy with warnings denied, 28 native tests, locked Wasm build, npm install/build, 15 Chromium tests and static audit. The manually dispatched `verify` job passed on published PR head `07c623125e34a50c5b3c8494ffdedb0a92e4198b`. The follow-up commit requires its own result after publication. [GitHub Actions run](https://github.com/takahirox/neogeo-rust/actions/runs/46929674671) |
-| AC2 | Independent arithmetic/BCD, stack/order/alignment, Z80 addressing/flags/interrupt/port, vector/bank, watchdog and clock tests. 68000 regressions check dynamic `BTST` with an immediate byte, the vector 4 handler PC and stack for `$7100` and illegal `TAS` encodings including `$4AFA`, and destination reads before memory writes by `Scc` and `MOVE SR,<ea>`. Boot and guest audio pass in native and browser replays with an AES ZIP containing program, SFIX and L0 only. MVS requires SM1. Complete CPU conformance and retail firmware coverage remain unverified. |
+| AC1 | Formatting, Clippy with warnings denied, 32 native tests, fixture verification, both native replays, locked Wasm build, npm install/build, 17 Chromium tests, static audit and whitespace checks passed. The manually dispatched `verify` job passed earlier on PR head `07c623125e34a50c5b3c8494ffdedb0a92e4198b`. The review fixes require a passing `verify` run on the corrected PR head after publication. [Earlier GitHub Actions run](https://github.com/takahirox/neogeo-rust/actions/runs/46929674671) |
+| AC2 | Independent arithmetic/BCD, stack/order/alignment, Z80 addressing/flags/interrupt/port, vector/bank, watchdog and clock tests. Illegal 68000 encodings including `$1008`, `$4AFC` and `$4E7A` execute a vector 4 handler that sets a marker. The test checks the stacked faulting PC and status. Other regressions cover dynamic `BTST` with an immediate byte and destination reads before memory writes by `Scc` and `MOVE SR,<ea>`. Boot and guest audio pass in native and browser replays with an AES ZIP containing program, SFIX and L0 only. MVS requires SM1. Complete CPU conformance and retail firmware coverage remain unverified. |
 | AC3 | Native deflated ZIP and browser stored ZIP tests, 2 MiB P half ordering, odd/even C interleaving, multi-chip P, same game in both formats, malformed input, oversize decompression, duplicate/ambiguous entries, incompatible firmware and cancelled picker. The PROGBK1 regression switches banks with a word at `$200000` and an odd byte at `$2B92F1`, and checks that an even byte has no effect. Rapid BIOS/mode changes are also covered in Chromium. Browser privacy checks match requests to the static asset list. Proprietary/encrypted boards remain outside the baseline. |
 | AC4 | Independent pixel, VRAM, FIX priority, sprite chaining/flip/shrink, raster, SSG frequency, FM frequency/pan/release, ADPCM predictor and YM timer assertions. In native and browser tests, the guest sets SCB2 to `$007F` and draws a red pixel at (32, 16) and a green pixel at (32, 17) with backdrop immediately to their right and below. Disabling either shrink setting separately made the native pixel assertion fail. The guest also verifies real commands, ROM bank bytes, five level-2 IRQs, palette bytes and a finite right-only ADPCM-B effect against a left-only FM tone. Both games use SSG music and ADPCM-A effects. Hardware accuracy limits are documented. |
 | AC5 | Two 18,100-frame replays use real boot, title and start input (including MVS coin) and continue to score repeatedly. Chromium runs production Wasm with local file inputs. Native and browser PCM and RGBA hashes match. The foreground pacing measurement is below. |
-| AC6 | The [pinned reference comparison](#pinned-build-screenshot-comparison) covers desktop and mobile. Chromium also exercises local imports, keyboard, two simulated standard gamepads, simultaneous touch, fullscreen, scale, Pixel/CRT, mute, speed hold, focus loss and explicit pause. The speed button test covers Space and Enter on press and release. Hidden-tab handling is tested with a simulated visibility event. Cross-engine behavior remains unverified. |
-| AC7 | Guest-driven card and cabinet writes, recovery from an injected IndexedDB write failure, reload and export/import, state version/identity/corruption checks, and deterministic continuation. Two-tab tests cover independent state captures that remain loadable after reload, adopting a newer card, rejecting and retaining a stale write, and saving preferences despite the conflict. State loading leaves the current card and cabinet contents in place. |
+| AC6 | The [pinned reference comparison](#pinned-build-screenshot-comparison) covers desktop and mobile. Chromium also exercises local imports, keyboard, two simulated standard gamepads, simultaneous touch, fullscreen, scale, Pixel/CRT, mute, speed hold, focus loss and explicit pause. Focused on-screen Start and A handle Enter and Space on press and release and drive a Comet Catch score. F from the focused speed selector applies the selected 3× multiplier and releases it on keyup. The speed button also supports Space and Enter. Hidden-tab handling is tested with a simulated visibility event. Cross-engine behavior remains unverified. |
+| AC7 | Guest-driven card and cabinet writes, reload and export/import, state version/identity/corruption checks, and deterministic continuation. With IndexedDB writes denied, Chromium switches from MVS to AES without an AES BIOS and exports the same pending cabinet bytes with the original BIOS identity. Retrying storage makes those bytes available after reload in MVS. Two-tab tests cover independent state captures that remain loadable after reload, adopting a newer card, rejecting and retaining a stale write, and saving preferences despite the conflict. State loading leaves the current card and cabinet contents in place. |
 | AC8 | Original fixture sources and license below. SHA-256 regeneration, tracked-file/static artifact checks, and empty startup request audit. No proprietary files are required. |
-| AC9 | The local production artifact is served under `/neogeo-rust/` and loads Wasm, local BIOS and playable cartridges. The workflow uploads only the validated `web/dist` on a main push. Pages deployment and published behavior remain pending. |
+| AC9 | The production artifact built from the fresh checkout is served under `/neogeo-rust/`. The Chromium smoke test loads Wasm, imports a local BIOS and cartridge, and plays the guest. The workflow uploads only the validated `web/dist` on a main push. Pages deployment and published behavior remain pending. |
 
 ## Replay results
 
@@ -60,9 +62,9 @@ input. The browser tests also save desktop, mobile, picker, help and
 fullscreen PNGs under that directory.
 
 In a foreground AES pacing run after initialization, the production browser
-player averaged 59.60 frames/s over 60.003 s, with 60.001 s of PCM submitted
+player averaged 59.61 frames/s over 60.007 s, with 60.017 s of PCM submitted
 to Web Audio, no measured queue restarts, and a peak scheduled lead of
-64 ms. Native AES expects about 59.60 frames/s. These measurements describe
+66 ms. Native AES expects about 59.60 frames/s. These measurements describe
 the software queue and Chrome's scheduling behavior on this machine.
 
 ## Product references

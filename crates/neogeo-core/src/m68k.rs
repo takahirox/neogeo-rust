@@ -32,7 +32,6 @@ pub(crate) trait Bus {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CpuFault {
     Alignment { address: u32, write: bool },
-    Unsupported { pc: u32, opcode: u16 },
 }
 
 impl fmt::Display for CpuFault {
@@ -42,10 +41,6 @@ impl fmt::Display for CpuFault {
                 output,
                 "unaligned 68000 {} at ${address:06x}",
                 if *write { "write" } else { "read" }
-            ),
-            Self::Unsupported { pc, opcode } => write!(
-                output,
-                "unsupported 68000 opcode ${opcode:04x} at ${pc:06x}"
             ),
         }
     }
@@ -478,7 +473,6 @@ impl M68k {
                 self.address_error(bus, pc, 0, (address, write), true)?;
                 return Ok(50);
             }
-            Err(error) => return Err(error),
         };
         let cycles = match self.execute(bus, pc, op, &mut trace_pending) {
             Ok(cycles) => cycles,
@@ -486,13 +480,23 @@ impl M68k {
                 self.address_error(bus, pc, op, (address, write), false)?;
                 return Ok(50);
             }
-            Err(error) => return Err(error),
         };
         if trace_pending {
             self.exception(bus, 9, self.pc, 0)?;
             return Ok(cycles + 34);
         }
         Ok(cycles)
+    }
+
+    fn illegal_instruction(
+        &mut self,
+        bus: &mut impl Bus,
+        pc: u32,
+        trace_pending: &mut bool,
+    ) -> Result<u32, CpuFault> {
+        *trace_pending = false;
+        self.exception(bus, 4, pc, 0)?;
+        Ok(34)
     }
 
     fn execute(
@@ -502,7 +506,6 @@ impl M68k {
         op: u16,
         trace_pending: &mut bool,
     ) -> Result<u32, CpuFault> {
-        let unsupported = CpuFault::Unsupported { pc, opcode: op };
         let ea = op & 63;
         let mode = ea >> 3;
         let register = usize::from((op >> 9) & 7);
@@ -512,7 +515,14 @@ impl M68k {
 
         match op {
             0x4e71 => return Ok(4),
-            0x4e70 | 0x4e72 | 0x4e73 | 0x007c | 0x027c | 0x0a7c | 0x46c0..=0x46fc
+            0x4e70
+            | 0x4e72
+            | 0x4e73
+            | 0x007c
+            | 0x027c
+            | 0x0a7c
+            | 0x46c0..=0x46c7
+            | 0x46d0..=0x46fc
                 if self.sr & SUPERVISOR == 0 =>
             {
                 *trace_pending = false;
@@ -544,17 +554,8 @@ impl M68k {
                 self.pc = self.pop(bus, Size::Long)?;
                 return Ok(20);
             }
-            0x4848..=0x484f // BKPT requires a 68010 or later.
-            | 0x4ac8..=0x4acf
-            | 0x4afa..=0x4aff
-            | 0x4e74 // RTD requires a 68010 or later.
-            | 0xa000..=0xafff
-            | 0xf000..=0xffff => {
-                let vector = match kind {
-                    0xa => 10,
-                    0xf => 11,
-                    _ => 4,
-                };
+            0xa000..=0xafff | 0xf000..=0xffff => {
+                let vector = if kind == 0xa { 10 } else { 11 };
                 *trace_pending = false;
                 self.exception(bus, vector, pc, 0)?;
                 return Ok(34);
@@ -616,7 +617,7 @@ impl M68k {
             let size = [Size::Byte, Size::Byte, Size::Long, Size::Word][usize::from(kind)];
             let dest = ((op >> 3) & 0x38) | ((op >> 9) & 7);
             if ea > 60 || dest > 57 || (size == Size::Byte && (mode == 1 || dest >> 3 == 1)) {
-                return Err(unsupported);
+                return self.illegal_instruction(bus, pc, trace_pending);
             }
             let value = self.operand(bus, ea, size)?.read(self, bus, size)?;
             let target = self.operand(bus, dest, size)?;
@@ -654,12 +655,7 @@ impl M68k {
             return Ok(if op & 255 == 0 { 12 } else { 8 });
         }
 
-        if kind == 7 {
-            if op & 0x0100 != 0 {
-                *trace_pending = false;
-                self.exception(bus, 4, pc, 0)?;
-                return Ok(34);
-            }
+        if kind == 7 && op & 0x0100 == 0 {
             self.d[register] = Size::Byte.extend(op.into());
             self.flags(Size::Long, self.d[register]);
             return Ok(4);
@@ -803,7 +799,7 @@ impl M68k {
             if matches!(op & 0xffc0, 0x40c0 | 0x44c0 | 0x46c0) && mode != 1 && ea <= 60 {
                 if op & 0xffc0 == 0x40c0 {
                     if ea > 57 {
-                        return Err(unsupported);
+                        return self.illegal_instruction(bus, pc, trace_pending);
                     }
                     let target = self.operand(bus, ea, Size::Word)?;
                     if let Operand::Memory(address) = target {
@@ -845,7 +841,7 @@ impl M68k {
                     || (load && (mode == 3 || matches!(ea, 58 | 59)))
                     || (!load && mode == 4);
                 if !legal {
-                    return Err(unsupported);
+                    return self.illegal_instruction(bus, pc, trace_pending);
                 }
                 let mask = self.fetch(bus)?;
                 let size = if op & 64 != 0 { Size::Long } else { Size::Word };
@@ -1041,6 +1037,10 @@ impl M68k {
                     && (mode != 1
                         || !direction && *size != Size::Byte && matches!(kind, 9 | 11 | 13))
             }) {
+                // These encodings reserve register targets for X/BCD/EXG families.
+                if direction && mode == 0 && kind != 11 {
+                    return self.illegal_instruction(bus, pc, trace_pending);
+                }
                 let data = Operand::Data(register);
                 let effective = self.operand(bus, ea, size)?;
                 let (source, dest) = if direction {
@@ -1058,10 +1058,6 @@ impl M68k {
                     (12, _) => 2,
                     _ => 6,
                 };
-                // These encodings reserve register targets for X/BCD/EXG families.
-                if direction && mode == 0 && kind != 11 {
-                    return Err(unsupported);
-                }
                 let result = self.binary(size, operation, left, right);
                 if operation != 12 {
                     dest.write(self, bus, size, result)?;
@@ -1094,7 +1090,7 @@ impl M68k {
             }
         }
 
-        Err(unsupported)
+        self.illegal_instruction(bus, pc, trace_pending)
     }
 
     fn binary(&mut self, size: Size, operation: u16, left: u32, right: u32) -> u32 {
@@ -1296,12 +1292,16 @@ mod tests {
 
     #[test]
     fn illegal_encodings_enter_vector_four_with_the_faulting_pc() {
-        for opcode in [0x7100, 0x4afa, 0x4afc, 0x4ac8, 0x4e74]
-            .into_iter()
-            .chain(0x4848..=0x484f)
+        for opcode in [
+            0x1008, 0x40fa, 0x46c8, 0x48d8, 0x4ac8, 0x4afa, 0x4afc, 0x4e74, 0x4e7a, 0x7100, 0x8140,
+            0xe8d0,
+        ]
+        .into_iter()
+        .chain(0x4848..=0x484f)
         {
-            let mut bus = TestBus::fixture(&[opcode]);
+            let mut bus = TestBus::fixture(&[opcode, 0xffff]);
             bus.long(4 * 4, 0x180);
+            bus.memory[0x180..0x182].copy_from_slice(&0x702au16.to_be_bytes()); // MOVEQ #$2a,D0
             let mut cpu = M68k::reset(&mut bus).unwrap();
             cpu.inactive_sp = 0x600;
             cpu.set_sr(0x8015);
@@ -1309,6 +1309,9 @@ mod tests {
             assert_eq!((cpu.pc, cpu.sr, cpu.a[7]), (0x180, 0x2015, 0x6fa));
             assert_eq!(cpu.inactive_sp, 0x600);
             assert_eq!(&bus.memory[0x6fa..0x700], &[0x80, 0x15, 0, 0, 1, 0]);
+            assert!(!bus.accesses.contains(&Access::ReadWord(0x102)));
+            assert_eq!(cpu.step(&mut bus, 0), Ok(4));
+            assert_eq!((cpu.pc, cpu.d[0]), (0x182, 0x2a));
         }
     }
 

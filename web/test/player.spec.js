@@ -271,6 +271,41 @@ test.describe("touch", () => {
     await expect.poll(() => page.evaluate(async () => (await import("./controls.js")).sample("mvs").bits[0])).toBe(0);
     await page.screenshot({ path: artifact("mvs-landscape.png") });
   });
+
+  test("focused controller buttons send and release guest input", async ({ page }) => {
+    await page.goto("./");
+    await select(page, "aes", "comet-catch.neo");
+    await waitFrame(page, 5);
+    const sample = () => page.evaluate(async () => (await import("./controls.js")).sample("aes").bits);
+
+    const start = page.locator('[data-system="start"]');
+    await start.focus();
+    await page.keyboard.down("Enter");
+    expect(await sample()).toEqual([0, 0, 1, 0]);
+    await waitFrame(page, await frame(page) + 4);
+    await page.keyboard.up("Enter");
+    expect(await sample()).toEqual([0, 0, 0, 0]);
+
+    const button = page.locator('[data-pad="16"]');
+    await button.focus();
+    await page.keyboard.down("Space");
+    expect(await sample()).toEqual([16, 0, 0, 0]);
+    await expect(button).toHaveAttribute("data-held", "");
+    await waitFrame(page, await frame(page) + 4);
+    await page.keyboard.up("Space");
+    expect(await sample()).toEqual([0, 0, 0, 0]);
+
+    await page.keyboard.down("Space");
+    await start.focus();
+    expect(await sample()).toEqual([0, 0, 0, 0]);
+    await page.keyboard.up("Space");
+
+    await page.locator("#save-data").click();
+    const pending = page.waitForEvent("download");
+    await page.locator("#export-save").click();
+    const card = await readFile(await (await pending).path());
+    expect(card[40]).toBe(1);
+  });
 });
 
 test("rapid mode changes keep the machine, BIOS, controls and preference together", async ({ page }) => {
@@ -347,16 +382,26 @@ test("input release, speed hold, gamepad mapping and hidden-tab pause", async ({
     mvs: { bits: [0, 128, 1, 2], speed: true },
     released: { bits: [0, 0, 0, 0], speed: false },
   });
-  await page.locator("#video").focus();
+  const selector = page.locator("#speed");
+  const sample = () => page.evaluate(async () => (await import("./controls.js")).sample("aes"));
+  await selector.selectOption("3");
+  await selector.focus();
   await page.keyboard.down("f");
+  expect((await sample()).speed).toBe(true);
+  await expect(page.locator("#video")).toBeFocused();
   const began = await frame(page);
   await page.waitForTimeout(350);
   const fastFrames = await frame(page) - began;
   await page.keyboard.up("f");
-  expect(fastFrames).toBeGreaterThan(29);
+  expect((await sample()).speed).toBe(false);
+  const released = await frame(page);
+  await page.waitForTimeout(350);
+  const normalFrames = await frame(page) - released;
+  expect(normalFrames).toBeGreaterThan(10);
+  expect(fastFrames).toBeGreaterThan(normalFrames * 2.4);
+  expect(fastFrames).toBeLessThan(normalFrames * 3.6);
 
   const speed = page.locator("#hold-speed");
-  const sample = () => page.evaluate(async () => (await import("./controls.js")).sample("aes"));
   for (const key of ["Space", "Enter"]) {
     await speed.focus();
     await page.keyboard.down(key);
@@ -394,7 +439,7 @@ test("input release, speed hold, gamepad mapping and hidden-tab pause", async ({
   expect(await frame(page)).toBe(paused);
 });
 
-test("MVS card and cabinet exports survive a failed write and reload", async ({ page }) => {
+test("MVS card and cabinet exports survive a failed write, mode switch and reload", async ({ page }) => {
   await page.addInitScript(() => {
     const transaction = IDBDatabase.prototype.transaction;
     IDBDatabase.prototype.transaction = function (names, mode, options) {
@@ -430,9 +475,26 @@ test("MVS card and cabinet exports survive a failed write and reload", async ({ 
   expect(cabinet.readUInt16BE(40)).toBe(card[41]);
   await page.locator("#save-file").setInputFiles({ name: "memory.ngcard", mimeType: "application/octet-stream", buffer: card });
   await expect(page.locator("#save-dialog .dialog-status")).toContainText("different device");
+
+  await page.locator("#save-dialog [data-close]").click();
+  await page.locator("#mode").selectOption("aes");
+  await expect(page.locator("#empty")).toBeVisible();
+  await expect(page.locator("#bios-name")).toHaveText("No BIOS selected");
+  await expect(page.locator("#status")).toContainText("Local storage failed");
+  await page.locator("#save-data").click();
+  const biosId = cabinet.subarray(8, 40).toString("hex");
+  await page.locator("#save-kind").selectOption(`backup:${biosId}`);
+  await expect(page.locator("#import-save")).toBeDisabled();
+  expect(await exported()).toEqual(cabinet);
+
   await page.evaluate(() => { window.testDenyWrites = false; });
   await page.locator("#retry-save").click();
   await expect(page.locator("#save-dialog .dialog-status")).toHaveText("Local storage recovered.");
+  await expect(page.locator("#save-kind [data-pending]")).toHaveCount(0);
+  await page.locator("#save-dialog [data-close]").click();
+  await page.locator("#mode").selectOption("mvs");
+  await expect(page.locator("#bios-name")).toHaveText("mvs-bios.zip");
+  await page.evaluate(async () => (await import("./storage.js")).flush());
 
   await page.reload();
   await expect(page.locator("#bios-name")).toHaveText("mvs-bios.zip");

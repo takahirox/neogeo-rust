@@ -45,14 +45,46 @@ function message(text, error = false) {
 function show() {
   $("play").disabled = !player || faulted;
   $("play").textContent = playing ? "Pause" : "Play";
-  for (const id of ["reset", "states", "save-data"]) $(id).disabled = !player || (id === "states" && faulted);
+  $("reset").disabled = !player;
+  $("states").disabled = !player || faulted;
   $("forget-bios").disabled = !firmware;
   $("empty").hidden = Boolean(player);
   $("bios-name").textContent = firmware?.name ?? "No BIOS selected";
   $("game-name").textContent = current?.name ?? "No cartridge loaded";
   $("select-coin").textContent = selectedMode === "mvs" ? "Coin" : "Select";
-  $("save-kind").querySelector('[value="backup"]').disabled = current?.mode !== "mvs";
-  if (current?.mode !== "mvs") $("save-kind").value = "card";
+  showSaveDevices();
+}
+
+function updateSaveActions() {
+  const kind = $("save-kind");
+  const unavailable = !kind.value || kind.selectedOptions[0].disabled;
+  $("export-save").disabled = unavailable;
+  $("import-save").disabled = unavailable || !player || !["card", "backup"].includes(kind.value);
+}
+
+function showSaveDevices() {
+  const pending = storage.pendingDevices();
+  const kind = $("save-kind");
+  const previous = kind.value;
+  kind.querySelector('[value="card"]').disabled = !player && !pending.includes("card");
+  kind.querySelector('[value="backup"]').disabled = current?.mode !== "mvs";
+  const backups = pending.filter(key => key.startsWith("backup:") && key !== current?.backupKey);
+  const options = Array.from(kind.querySelectorAll("[data-pending]"));
+  for (const option of options) {
+    if (!backups.includes(option.value)) option.remove();
+  }
+  for (const key of backups) {
+    if (options.some(option => option.value === key)) continue;
+    const id = key.slice("backup:".length);
+    const option = new Option(`Pending MVS cabinet RAM (BIOS ${id.slice(0, 12)})`, key);
+    option.dataset.pending = "";
+    option.title = id;
+    kind.add(option);
+  }
+  const available = Array.from(kind.options).filter(option => !option.disabled);
+  if (!available.some(option => option.value === previous)) kind.value = available[0]?.value ?? "";
+  $("save-data").disabled = available.length === 0;
+  updateSaveActions();
 }
 
 function draw() {
@@ -111,6 +143,8 @@ async function flush() {
     storageIssue = true;
     message(error instanceof storage.DeviceConflict ? error.message
       : "Local storage failed. Save data is still available to export or retry in this tab.", true);
+  } finally {
+    showSaveDevices();
   }
 }
 
@@ -297,12 +331,20 @@ function showDialog(id) {
 }
 
 function saveDescriptor() {
-  if (!player) throw new Error("Open a game before managing save data.");
   const kind = $("save-kind").value;
-  if (kind === "backup" && current.mode === "mvs") {
+  if (kind === "backup" && current?.mode === "mvs") {
     return { id: current.system, type: 2, length: 65536, data: () => player.backup(), set: data => player.set_backup(data), filename: "cabinet.ngbackup" };
   }
-  if (kind === "card") return { id: "0".repeat(64), type: 1, length: 2048, data: () => player.card(), set: data => player.set_card(data), filename: "memory-card.ngcard" };
+  if (kind === "card") {
+    return {
+      id: "0".repeat(64), type: 1, length: 2048, filename: "memory-card.ngcard",
+      data: () => player ? player.card() : storage.get("card"),
+      set: player ? data => player.set_card(data) : undefined,
+    };
+  }
+  if (kind.startsWith("backup:") && storage.pendingDevices().includes(kind)) {
+    return { id: kind.slice("backup:".length), type: 2, length: 65536, data: () => storage.get(kind), filename: "cabinet.ngbackup" };
+  }
   throw new Error("Choose a save device for the current system.");
 }
 
@@ -373,6 +415,7 @@ async function app() {
     showDialog("state-dialog");
   }));
   $("save-data").addEventListener("click", () => showDialog("save-dialog"));
+  $("save-kind").addEventListener("change", updateSaveActions);
   for (const close of document.querySelectorAll("[data-close]")) {
     close.addEventListener("click", () => close.closest("dialog").close());
   }
@@ -448,16 +491,17 @@ async function app() {
     await addState(state);
   })));
   $("retry-save").addEventListener("click", () => { collect(); void flush(); });
-  $("export-save").addEventListener("click", handle(() => {
+  $("export-save").addEventListener("click", handle(async () => {
     const device = saveDescriptor();
     const header = saveHeader(device);
     const result = new Uint8Array(header.length + device.length);
     result.set(header, 0);
-    result.set(device.data(), header.length);
+    result.set(await device.data(), header.length);
     download(result, device.filename);
   }));
   $("save-file").addEventListener("change", handle(() => withFile("save-file", async file => {
     const device = saveDescriptor();
+    if (!device.set) throw new Error("Open a game with the matching save device before replacing its data.");
     const header = saveHeader(device);
     const replacement = await bytes(file, header.length + device.length);
     if (replacement.length !== header.length + device.length || !equal(replacement.subarray(0, header.length), header)) {

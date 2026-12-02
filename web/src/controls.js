@@ -1,6 +1,7 @@
 const keys = new Set();
 const speedKeys = new Set();
 const pointers = new Map();
+const buttonKeys = new Map();
 const dpad = document.querySelector("#dpad");
 const keyMap = [
   ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyZ", "KeyX", "KeyA", "KeyS"],
@@ -17,6 +18,7 @@ export function clear() {
   keys.clear();
   speedKeys.clear();
   pointers.clear();
+  buttonKeys.clear();
   speedPointer = undefined;
   for (const button of document.querySelectorAll(".touch [data-held]")) button.removeAttribute("data-held");
   for (const pad of navigator.getGamepads?.() ?? []) if (pad) blockedPads.add(pad.index);
@@ -32,7 +34,7 @@ function direction(event) {
 }
 
 function refreshTouch() {
-  const masks = Array.from(pointers.values());
+  const masks = [...pointers.values(), ...buttonKeys.values()];
   for (const button of document.querySelectorAll(".touch button")) {
     const held = button.dataset.system
       ? masks.some(entry => entry.system === button.dataset.system)
@@ -42,20 +44,40 @@ function refreshTouch() {
 }
 
 export function bind(onGesture) {
+  const touch = document.querySelector(".touch");
+  const speedSelect = document.querySelector("#speed");
   window.addEventListener("keydown", event => {
-    if (!controls.has(event.code) || event.altKey || event.ctrlKey || event.metaKey ||
-      document.querySelector("dialog[open]") || event.target.closest?.("button, select, input, summary, a")) return;
+    const { code, target } = event;
+    if (event.altKey || event.ctrlKey || event.metaKey || document.querySelector("dialog[open]")) return;
+    const button = target.closest?.(".touch button");
+    if (button && (code === "Space" || code === "Enter")) {
+      event.preventDefault();
+      if (!event.repeat) {
+        buttonKeys.set(code, { system: button.dataset.system, bits: Number(button.dataset.pad) || 0 });
+        refreshTouch();
+        onGesture();
+      }
+      return;
+    }
+    const fromSpeedSelect = code === "KeyF" && target === speedSelect;
+    if (!controls.has(code) || (!fromSpeedSelect && target.closest?.("button, select, input, summary, a"))) return;
     event.preventDefault();
     if (!event.repeat) {
-      keys.add(event.code);
+      if (fromSpeedSelect) document.querySelector("#video").focus({ preventScroll: true });
+      keys.add(code);
       onGesture();
     }
   });
   window.addEventListener("keyup", event => {
     keys.delete(event.code);
     speedKeys.delete(event.code);
+    if (buttonKeys.delete(event.code)) refreshTouch();
   });
-  const touch = document.querySelector(".touch");
+  touch.addEventListener("focusout", () => {
+    if (!buttonKeys.size) return;
+    buttonKeys.clear();
+    refreshTouch();
+  });
   touch.addEventListener("pointerdown", event => {
     const d = dpad.contains(event.target);
     const button = event.target.closest("button");
@@ -106,7 +128,7 @@ export function sample(mode) {
   const start = [keys.has("Enter"), keys.has("KeyO")];
   const select = [keys.has("ShiftLeft") || keys.has("ShiftRight"), keys.has("KeyP")];
   let speed = keys.has("KeyF") || speedKeys.size > 0 || speedPointer !== undefined;
-  for (const entry of pointers.values()) {
+  for (const entry of [...pointers.values(), ...buttonKeys.values()]) {
     players[0] |= entry.bits;
     start[0] ||= entry.system === "start";
     select[0] ||= entry.system === "select";
