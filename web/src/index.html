@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Play local Neo Geo AES and MVS cartridges in your browser.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>neogeo-rust · Neo Geo emulator</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>neogeo-rust</h1>
+      <nav aria-label="Information">
+        <details id="help">
+          <summary>Help</summary>
+          <div class="controls-reference" tabindex="0">
+            <h2>Keyboard</h2>
+            <dl>
+              <dt>Arrows / Z X A S</dt><dd>P1 directions / A B C D</dd>
+              <dt>Enter / Shift</dt><dd>P1 Start / AES Select</dd>
+              <dt>I J K L / V B N M</dt><dd>P2 up, left, down, right / A B C D</dd>
+              <dt>O / P</dt><dd>P2 Start / AES Select</dd>
+              <dt>1 / 2 / 3 / 4</dt><dd>MVS Coin 1 / Coin 2 / Service / Test</dd>
+              <dt>Hold F or RB</dt><dd>Change speed</dd>
+            </dl>
+            <p>Connect up to two standard gamepads. In MVS mode their Select buttons insert coins.</p>
+            <p>Open a local BIOS ZIP for your system, then a local .neo cartridge or split ZIP. Files stay on this device.</p>
+            <p>The memory card is shared across games. Save states leave card and cabinet data at their current values.</p>
+          </div>
+        </details>
+        <a href="https://github.com/takahirox/neogeo-rust">GitHub</a>
+      </nav>
+    </header>
+    <section class="player" aria-label="Neo Geo player">
+      <div id="presentation">
+        <div class="screen" data-display="crt" data-scale="3">
+          <div class="video-frame">
+            <canvas id="video" tabindex="0" width="320" height="224" aria-label="Neo Geo video output"></canvas>
+          </div>
+          <p id="empty">Open a game</p>
+        </div>
+        <div class="touch" role="group" aria-label="On-screen controller">
+          <div class="left-controls">
+            <div class="dpad" id="dpad" role="group" aria-label="Directional pad">
+              <button type="button" data-pad="1" aria-label="Up">▲</button>
+              <button type="button" data-pad="4" aria-label="Left">◀</button>
+              <button type="button" data-pad="8" aria-label="Right">▶</button>
+              <button type="button" data-pad="2" aria-label="Down">▼</button>
+            </div>
+            <button type="button" id="select-coin" data-system="select">Select</button>
+          </div>
+          <div class="right-controls">
+            <div class="action-buttons">
+              <button type="button" data-pad="16">A</button>
+              <button type="button" data-pad="32">B</button>
+              <button type="button" data-pad="64">C</button>
+              <button type="button" data-pad="128">D</button>
+            </div>
+            <button type="button" data-system="start">Start</button>
+          </div>
+        </div>
+        <div class="toolbar" role="group" aria-label="Player controls">
+          <button type="button" id="play" disabled>Play</button>
+          <button type="button" id="reset" disabled>Reset</button>
+          <button type="button" id="states" disabled>Save state</button>
+          <button type="button" id="fullscreen">Fullscreen</button>
+          <div class="speed">
+            <button type="button" id="hold-speed" aria-label="Hold to change speed">⏩︎</button>
+            <select id="speed" aria-label="Held speed"><option value=".5">½×</option><option value="2" selected>2×</option><option value="3">3×</option></select>
+          </div>
+          <button type="button" id="mute" aria-pressed="false">Mute</button>
+          <label>Volume <input id="volume" type="range" min="0" max="100" value="100"></label>
+          <label>Scale <select id="scale"><option value="1">1×</option><option value="2">2×</option><option value="3" selected>3×</option></select></label>
+          <label>Display <select id="display"><option value="crt">CRT</option><option value="pixel">Pixel</option></select></label>
+        </div>
+        <p id="status" role="status">Loading emulator…</p>
+        <dialog id="state-dialog" aria-labelledby="state-heading">
+          <div class="dialog-header"><h2 id="state-heading">Save states</h2><button type="button" data-close>Close</button></div>
+          <p class="dialog-status" role="status" hidden></p>
+          <p>Loading a state keeps the current memory card and cabinet data.</p>
+          <div class="dialog-actions"><button type="button" id="capture">New state</button><button type="button" id="import-state">Import state</button></div>
+          <ul id="state-list"></ul>
+        </dialog>
+      </div>
+      <aside class="entry" aria-label="Local files">
+        <label>System <select id="mode"><option value="aes">AES (Home)</option><option value="mvs">MVS (Arcade)</option></select></label>
+        <button type="button" id="pick-bios">Open BIOS</button>
+        <span id="bios-name">No BIOS selected</span>
+        <button type="button" id="forget-bios" disabled>Remove BIOS</button>
+        <button type="button" id="pick-game">Open game</button>
+        <span id="game-name">No cartridge loaded</span>
+        <button type="button" id="save-data" disabled>Save data</button>
+      </aside>
+    </section>
+  </main>
+  <dialog id="games-dialog" aria-labelledby="games-heading">
+    <div class="dialog-header"><h2 id="games-heading">Game</h2><button type="button" data-close>Close</button></div>
+    <button type="button" id="open-game">Open a game</button>
+    <ul id="game-list"></ul>
+  </dialog>
+  <dialog id="save-dialog" aria-labelledby="save-heading">
+    <div class="dialog-header"><h2 id="save-heading">Save data</h2><button type="button" data-close>Close</button></div>
+          <p class="dialog-status" role="status" hidden></p>
+    <p>The memory card is shared across games. MVS cabinet RAM is shared by games using this BIOS.</p>
+    <label>Storage <select id="save-kind"><option value="card">Memory card</option><option value="backup">MVS cabinet RAM</option></select></label>
+    <div class="dialog-actions">
+      <button type="button" id="export-save">Export</button>
+      <button type="button" id="import-save">Replace from file</button>
+      <button type="button" id="retry-save">Retry storage</button>
+    </div>
+  </dialog>
+  <input hidden type="file" id="game-file" accept=".neo,.zip" aria-label="Cartridge image">
+  <input hidden type="file" id="bios-file" accept=".zip" aria-label="BIOS ZIP">
+  <input hidden type="file" id="state-file" accept=".ngstate" aria-label="Save state file">
+  <input hidden type="file" id="save-file" accept=".ngcard,.ngbackup" aria-label="Save data file">
+</body>
+</html>
