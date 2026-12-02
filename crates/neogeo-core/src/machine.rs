@@ -452,7 +452,7 @@ impl z80::Bus for Board {
         if index >= 0xf800 {
             return sound.ram[index & 2047];
         }
-        let rom = if self.cart_graphics {
+        let rom = if self.bios.mode() == Mode::Aes || self.cart_graphics {
             &self.cart.sound
         } else {
             &self.bios.sound
@@ -698,6 +698,20 @@ mod tests {
         assert_eq!(SoundPort::read(board, 0x8000), 0x52);
         board.input(0x10b);
         assert_eq!(SoundPort::read(board, 0x8000), 0x93);
+    }
+
+    #[test]
+    fn sound_rom_mapping_uses_sm1_only_on_mvs_before_cartridge_selection() {
+        for (mode, power_on) in [(Mode::Aes, 0), (Mode::Mvs, 0x76)] {
+            let mut machine = Machine::new(cart(), firmware(mode)).unwrap();
+            let board = &mut machine.board;
+            assert_eq!(SoundPort::read(board, 0), power_on);
+            board.write_byte(0x3a001b, 0);
+            assert_eq!(SoundPort::read(board, 0), 0);
+            assert_eq!(SoundPort::read(board, 0x8000), 0x52);
+            board.write_byte(0x3a000b, 0);
+            assert_eq!(SoundPort::read(board, 0), power_on);
+        }
     }
 
     #[test]

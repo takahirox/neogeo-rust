@@ -117,9 +117,84 @@ test("subpath boot, local picker, controls, state and ROM-free network", async (
   ]));
 });
 
+test("two tabs preserve and load independent save-state captures", async ({ page, context }) => {
+  const openSavedGame = async tab => {
+    await expect(tab.locator("#bios-name")).toHaveText("aes-bios.zip");
+    await tab.locator("#pick-game").click();
+    await tab.getByRole("button", { name: "comet-catch.neo", exact: true }).click();
+    await expect(tab.locator("#play")).toHaveText("Pause");
+  };
+  const pauseAndOpenStates = async (tab, minimum) => {
+    await waitFrame(tab, minimum);
+    await tab.locator("#play").click();
+    await expect(tab.locator("#play")).toHaveText("Play");
+    await tab.locator("#states").click();
+    return frame(tab);
+  };
+
+  await page.goto("./");
+  await select(page, "aes", "comet-catch.neo");
+  const firstFrame = await pauseAndOpenStates(page, 4);
+  const other = await context.newPage();
+  await other.goto("./");
+  await openSavedGame(other);
+  const secondFrame = await pauseAndOpenStates(other, firstFrame + 8);
+  await expect(page.locator("#state-list li")).toHaveCount(0);
+  await expect(other.locator("#state-list li")).toHaveCount(0);
+  await page.locator("#capture").click();
+  await expect(page.locator("#state-list li")).toHaveCount(1);
+  await other.locator("#capture").click();
+  await expect(other.locator("#state-list li")).toHaveCount(2);
+
+  await page.reload();
+  await openSavedGame(page);
+  await pauseAndOpenStates(page, 4);
+  const loads = page.locator("#state-list").getByRole("button", { name: "Load", exact: true });
+  await expect(loads).toHaveCount(2);
+  await loads.nth(0).click();
+  await expect(page.locator("#state-dialog")).not.toBeVisible();
+  expect(await frame(page)).toBe(secondFrame);
+  await page.locator("#states").click();
+  await loads.nth(1).click();
+  await expect(page.locator("#state-dialog")).not.toBeVisible();
+  expect(await frame(page)).toBe(firstFrame);
+});
+
 test.describe("touch", () => {
   const { defaultBrowserType: _browser, ...mobile } = devices["iPhone 13"];
   test.use(mobile);
+  test("loaded landscape fullscreen keeps video clear of the controls", async ({ page }) => {
+    await page.setViewportSize({ width: 750, height: 342 });
+    await page.goto("./");
+    await select(page, "mvs", "signal-light.zip");
+    await waitFrame(page, 4);
+    await page.locator("#fullscreen").tap();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe("presentation");
+    await expect(page.locator("#fullscreen")).toHaveText("Exit fullscreen");
+
+    const layout = await page.locator("#presentation").evaluate(presentation => {
+      const video = presentation.querySelector("#video").getBoundingClientRect();
+      const screen = presentation.querySelector(".screen").getBoundingClientRect();
+      const bounds = presentation.getBoundingClientRect();
+      const contains = (outer, inner) => outer.left <= inner.left && outer.right >= inner.right
+        && outer.top <= inner.top && outer.bottom >= inner.bottom;
+      const controls = [...presentation.querySelectorAll(".touch button, .toolbar")];
+      return {
+        width: video.width,
+        contained: contains(screen, video) && contains(bounds, video),
+        obscuring: controls.filter(control => {
+          const rect = control.getBoundingClientRect();
+          return !contains(bounds, rect) || (video.left < rect.right && video.right > rect.left
+            && video.top < rect.bottom && video.bottom > rect.top);
+        }).map(control => control.textContent),
+      };
+    });
+    expect(layout.width).toBeGreaterThan(320);
+    expect(layout.contained).toBe(true);
+    expect(layout.obscuring).toEqual([]);
+    await page.screenshot({ path: artifact("mvs-landscape-fullscreen.png") });
+  });
+
   test("portrait and landscape with arcade controls", async ({ page }) => {
     await page.goto("./");
     await expect(page.locator("#status")).toBeEmpty();

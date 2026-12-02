@@ -148,7 +148,7 @@ for (const { mode, game, ext } of modes) {
   });
 }
 
-test("guest diagnostics program both CPUs, raster IRQ and stereo sound", async ({ page }) => {
+test("guest diagnostics program both CPUs, sprite shrink, raster IRQ and stereo sound", async ({ page }) => {
   await readInputs(page, ["generated/aes-bios.zip", "generated/diagnostics.neo", "generated/comet-catch.neo"]);
   const evidence = await page.evaluate(async () => {
     const { default: init, Player } = await import("./neogeo_wasm.js");
@@ -169,17 +169,20 @@ test("guest diagnostics program both CPUs, raster IRQ and stereo sound", async (
       }
       rightPeaks.push(peak);
     }
-    const firstPixel = Array.from(new Uint8Array(player.framebuffer().buffer).subarray(0, 4));
+    const rgba = new Uint8Array(player.framebuffer().buffer);
+    const pixelAt = (x, y) => Array.from(rgba.subarray(4 * (y * 320 + x), 4 * (y * 320 + x + 1)));
+    const pixels = [[0, 0], [32, 16], [33, 16], [32, 17], [32, 18]].map(([x, y]) => pixelAt(x, y));
     const marker = Array.from(player.work_prefix());
     const different = new Player(await local(2), await local(0), "aes");
     let wrongCartRejected = false;
     try { different.load_state(player.save_state()); } catch { wrongCartRejected = true; }
     different.free();
     player.free();
-    return { firstPixel, marker, crossings, rightPeaks, wrongCartRejected };
+    return { pixels, marker, crossings, rightPeaks, wrongCartRejected };
   });
   expect(evidence.wrongCartRejected).toBe(true);
-  expect(evidence.firstPixel).toEqual([0, 16, 247, 255]);
+  const background = [0, 16, 247, 255];
+  expect(evidence.pixels).toEqual([background, [255, 0, 0, 255], background, [0, 255, 0, 255], background]);
   expect(evidence.marker).toEqual([0xb1, 5, 0, 0, 0xd1, 0xa6, 0x13, 0x57, 0xab, 0xcd, 0, 5, 0x80, 0, 0, 0]);
   expect(evidence.rightPeaks).toEqual([8160, 0, 0, 0, 0]);
   expect(evidence.crossings).toBeGreaterThan(34);

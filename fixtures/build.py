@@ -321,6 +321,11 @@ def diagnostics():
         code.read("w", 0x200000, 0)
         code.write("w", 0, marker)
     code.immediate("w", 0x001F, 0x401FFE)
+    code.immediate("w", 0x4F00, 0x400002)  # Red.
+    code.immediate("w", 0x20F0, 0x400004)  # Green.
+    code.tile(0x8000, 0x007F)  # Keep column 8 and every other source row.
+    code.tile(0x8200, (480 << 7) | 1)  # One-tile window at (32, 16).
+    code.tile(0x8400, 32 << 7)
     code.immediate("w", 0x0050, 0x3C0006)  # Reload raster timer at VBlank.
     code.immediate("w", 63, 0x3C000A)
     code.sound(1)
@@ -362,7 +367,11 @@ def diagnostics():
     m[0x66:0x66 + len(driver)] = driver
     # Distinct sample regions; ADPCM-B is a short original nibble pattern.
     vb = bytes([0x77, 0xFF, 0x19, 0x91] * 64)
-    return chip_order(p), flat_graphics(), m, bytes(256), vb, sprite_graphics()
+    sprite = bytearray(128)
+    # Raw planar bytes. x=8 and x=9 are red on line 0 and green on line 2.
+    sprite[0] = 0b11
+    sprite[2 * 4 + 2] = 0b11
+    return chip_order(p), flat_graphics(), m, bytes(256), vb, sprite
 
 
 def write_neo(path, title, regions):
@@ -412,10 +421,13 @@ def build(output, verify):
     output.mkdir(parents=True, exist_ok=True)
     zoom = bytes(min(255, row * 256 // (scale + 1)) for scale in range(256) for row in range(256))
     for mode, filename in [("aes", "aes-bios.bin"), ("mvs", "sp-s2.sp1")]:
-        archive(output / f"{mode}-bios.zip", {
+        files = {
             filename: reset_program(mode), "sfix.sfix": bytes(131072),
-            "000-lo.lo": zoom, "sm1.sm1": sound_rom(131072),
-        })
+            "000-lo.lo": zoom,
+        }
+        if mode == "mvs":
+            files["sm1.sm1"] = sound_rom(131072)
+        archive(output / f"{mode}-bios.zip", files)
     for game, short in [("Comet Catch", "comet-catch"), ("Signal Light", "signal-light")]:
         p, s, m, v, c = cartridge_game(game)
         (output / f"{short}.replay").write_text(long_replay(game, short), encoding="ascii")

@@ -75,7 +75,7 @@ descriptive metadata are independent of identity.
 
 ## Firmware ZIP
 
-Supply four selected files at the ZIP root.
+Supply the files for the selected mode at the ZIP root.
 
 | Component | File name | Size and order |
 | --- | --- | --- |
@@ -83,19 +83,24 @@ Supply four selected files at the ZIP root.
 | MVS program | `sp-s2.sp1`, `sp-s.sp1`, `sp-u2.sp1` or `sp-j2.sp1` | 128 KiB, 16-bit chip byte order |
 | System FIX | `sfix.sfix` | 128 KiB, raw |
 | Zoom table | `000-lo.lo` | 64 or 128 KiB, raw. The first 64 KiB are used. |
-| Sound firmware | `sm1.sm1` | 128 KiB, raw Z80 bytes |
+| MVS sound firmware | `sm1.sm1` | 128 KiB, raw Z80 bytes, required for MVS |
 
 Select exactly one program of the required mode. The importer checks the
 hardware and region descriptor, initial stack pointer, and address and
-word order of the reset entry. The BIOS identity includes mode and
-normalized bytes of all components. To use a different local BIOS, select
+word order of the reset entry. The AES Z80 boots from cartridge M1. The
+MVS Z80 boots from SM1 until firmware selects cartridge graphics and sound.
+Older AES ZIPs with a 128 KiB SM1 remain readable and retain their original
+BIOS identity for existing states. The AES machine uses M1 with either ZIP
+layout. The BIOS identity includes mode and normalized bytes of all supplied
+components. To use a different local BIOS, select
 a new ZIP. **Remove BIOS** discards the selection for the current mode
 and ejects the running cartridge. Previously saved data remains available
 when the matching BIOS is opened again.
 
 The source-built diagnostic firmware provides genuine 68000 reset vectors,
-cart vector selection, and a jump through the cartridge's USER entry, with
-a small Z80 boot program. It declares the US region in both modes. It is
+cart vector selection, and a jump through the cartridge's USER entry.
+The MVS ZIP also provides a small Z80 boot program. Both modes declare
+the US region. The firmware is
 intended for the repository fixtures. Retail firmware boot and service-call
 compatibility remain unverified. The filenames in the table describe the
 import layout.

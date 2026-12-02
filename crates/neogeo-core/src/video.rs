@@ -329,4 +329,42 @@ mod tests {
         assert_eq!(video.pixels[16], 0xff000000);
         assert_eq!(video.pixels[31], 0xff0000ff);
     }
+
+    #[test]
+    fn horizontal_shrink_keeps_even_columns_at_half_width() {
+        let mut video = Video::default();
+        video.palette_write(2, 0x4f00);
+        video.palette_write(4, 0x20f0);
+        // Even source columns are red and odd columns are green.
+        let mut sprite = [0; 128];
+        for half in [0, 64] {
+            sprite[half] = 0x55;
+            sprite[half + 2] = 0xaa;
+        }
+        video.vram[0x8000] = 0x07ff;
+        video.vram[0x8200] = (496 << 7) | 1;
+        video.render(ACTIVE_START, &sprite, &[], &[0; 65536]);
+        assert_eq!(video.pixels[..8], [0xff0000ff; 8]);
+        assert_eq!(video.pixels[8], 0xff000000);
+    }
+
+    #[test]
+    fn vertical_shrink_uses_the_selected_zoom_rom_rows() {
+        let mut video = Video::default();
+        video.palette_write(2, 0x4f00);
+        video.palette_write(4, 0x20f0);
+        // Source line 1 is empty. The chosen table maps output line 1 to line 2.
+        let mut sprite = [0; 128];
+        sprite[64] = 1;
+        sprite[64 + 2 * 4 + 2] = 1;
+        let mut zoom = [0; 65536];
+        zoom[0x7f01] = 2;
+        zoom[0xff01] = 1;
+        video.vram[0x8000] = 0x0f7f;
+        video.vram[0x8200] = (496 << 7) | 1;
+        video.render(ACTIVE_START, &sprite, &[], &zoom);
+        video.render(ACTIVE_START + 1, &sprite, &[], &zoom);
+        assert_eq!(video.pixels[0], 0xff0000ff);
+        assert_eq!(video.pixels[WIDTH], 0xff00ff00);
+    }
 }
