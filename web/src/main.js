@@ -185,8 +185,7 @@ async function replace(file, bios, mode, selectedName) {
   lastCard = player.card();
   lastBackup = mode === "mvs" ? player.backup() : undefined;
   library = [{ game, name: selectedName }, ...library.filter(entry => entry.game !== game)];
-  storage.stage(`game:${game}`, file);
-  storage.stage("library", library);
+  storage.stageGame(game, file, selectedName);
   message(storageIssue ? "Playing with limited local storage." : "");
   draw();
   show();
@@ -239,10 +238,10 @@ function renderLibrary() {
       await replace(await read(`game:${game}`, undefined), firmware, $("mode").value, name);
     }), button(`Remove ${name}`, async () => {
       library = library.filter(item => item.game !== game);
-      storage.stage(`game:${game}`, undefined);
-      storage.stage("library", library);
-      renderLibrary();
+      storage.stageGame(game);
       await flush();
+      library = await read("library", library);
+      renderLibrary();
     }));
     return entry;
   }));
@@ -363,7 +362,11 @@ async function app() {
     $("fullscreen").textContent = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
     clearTiming();
   });
-  $("pick-game").addEventListener("click", () => { if (!busy) { renderLibrary(); showDialog("games-dialog"); } });
+  $("pick-game").addEventListener("click", handle(async () => {
+    library = await read("library", library);
+    renderLibrary();
+    showDialog("games-dialog");
+  }));
   $("states").addEventListener("click", handle(async () => {
     states = await read(current.statesKey, states);
     renderStates();

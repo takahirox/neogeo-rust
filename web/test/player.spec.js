@@ -117,6 +117,47 @@ test("subpath boot, local picker, controls, state and ROM-free network", async (
   ]));
 });
 
+test("game library imports and removals preserve other tabs' games", async ({ page, context }) => {
+  const other = await context.newPage();
+  const games = tab => tab.locator("#game-list > li");
+  const pick = async tab => {
+    await tab.locator("#pick-game").click();
+    await expect(tab.locator("#games-dialog")).toBeVisible();
+  };
+  const selectSavedGame = async (tab, name) => {
+    await tab.getByRole("button", { name, exact: true }).click();
+    await expect(tab.locator("#game-name")).toHaveText(name);
+    await tab.evaluate(async () => (await import("./storage.js")).flush());
+  };
+
+  for (const tab of [page, other]) {
+    await tab.goto("./");
+    await pick(tab);
+    await expect(games(tab)).toHaveCount(0);
+    await tab.locator("#games-dialog [data-close]").click();
+  }
+  await select(page, "aes", "comet-catch.neo");
+  await page.evaluate(async () => (await import("./storage.js")).flush());
+  await pick(page);
+  await expect(games(page)).toHaveCount(1);
+
+  await select(other, "mvs", "signal-light.zip");
+  await other.evaluate(async () => (await import("./storage.js")).flush());
+  await other.reload();
+  await pick(other);
+  await expect(games(other)).toHaveCount(2);
+  await selectSavedGame(other, "comet-catch.neo");
+  await pick(other);
+  await selectSavedGame(other, "signal-light.zip");
+
+  await page.getByRole("button", { name: "Remove comet-catch.neo", exact: true }).click();
+  await page.evaluate(async () => (await import("./storage.js")).flush());
+  await other.reload();
+  await pick(other);
+  await expect(games(other)).toHaveCount(1);
+  await selectSavedGame(other, "signal-light.zip");
+});
+
 test("two tabs preserve and load independent save-state captures", async ({ page, context }) => {
   const openSavedGame = async tab => {
     await expect(tab.locator("#bios-name")).toHaveText("aes-bios.zip");
