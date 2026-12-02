@@ -120,6 +120,8 @@ D-pad or left stick. Face buttons A, B, X, and Y feed Neo Geo A, B, C, and
 D in that order. The Select button acts as Coin in MVS. The touchscreen
 supports D-pad diagonals and simultaneous touches. Hold F, the first pad's
 right shoulder or the speed button to apply the selected multiplier.
+Hold Space or Enter on a focused on-screen controller button to press it.
+F also works while the held-speed selector has focus.
 Audio is silent while a speed hold is active.
 
 The app stores game files, BIOS files, preferences and save data in
@@ -131,6 +133,8 @@ AES has no cabinet RAM. Reset preserves both persistent devices.
 contain a versioned header and identity. Share a card across games by
 importing its card file. A cabinet file requires the matching MVS BIOS.
 If storage fails, keep the tab open to export or retry the pending writes.
+Pending cabinet saves remain available in **Save data** after a system or
+BIOS change. Each entry shows its original BIOS identity.
 If another tab writes a shared device first, this tab retains its pending
 copy for export and reports the conflict. Export before reloading to
 choose which copy to continue with.
@@ -154,8 +158,8 @@ incomplete. LSPC access arbitration, mid-scanline effects, size-33 sprite
 wrapping and precise palette DAC/shadow behavior remain incomplete.
 The cabinet RTC/calendar, soft DIP service behavior in retail firmware,
 multi-slot boards, PAL, CD and protected or encrypted cartridges are
-outside the tested path. The interpreters report unsupported instruction
-encodings with the corresponding program counter.
+outside the tested path. The 68000 routes illegal instructions through its
+exception vectors. The Z80 reports unsupported encodings with the program counter.
 
 ## Implementation references
 
@@ -167,6 +171,7 @@ encodings with the corresponding program counter.
   [BIOS vectors](https://wiki.neogeodev.org/index.php/68k_vector_table)
   and [memory card](https://wiki.neogeodev.org/index.php/Memory_card).
 - [Motorola M68000 Programmer's Reference Manual](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf),
+  [Motorola M68000 User's Manual, §6.3.6](https://www.nxp.com/docs/en/reference-manual/MC68000UM.pdf),
   [Zilog Z80 CPU User Manual](https://www.zilog.com/docs/z80/um0080.pdf)
   and [Neo Geo Z80 ports](https://wiki.neogeodev.org/index.php/Z80_port_map).
 - [Clock](https://wiki.neogeodev.org/index.php/Clock),

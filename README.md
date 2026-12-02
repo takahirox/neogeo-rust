@@ -7,13 +7,36 @@ Supply a local cartridge and the matching local BIOS ZIP to play.
 
 ## Build and run
 
-Install Rust with rustup, Node.js with npm, and Python 3.13. Use the Rustup
-toolchain binaries if another Rust installation takes precedence in your shell.
+Install Rust with rustup, Node.js with npm, and Python 3.13. Run the commands
+from the repository root in the same shell.
 
 ```sh
 rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
 rustup override set 1.99.0
+export PATH="$(dirname "$(rustup which rustc)"):$HOME/.cargo/bin:$PATH"
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
+```
+
+On arm64 macOS, Rust 1.99.0's bundled Wasm linker needs the toolchain library
+directory to load `libLLVM.dylib`. Set up this wrapper in the same shell before
+running either the Cargo Wasm build or the npm build.
+
+```sh
+if [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ]; then
+  neogeo_linker_dir=$(mktemp -d "${TMPDIR:-/tmp}/neogeo-wasm-linker.XXXXXX")
+  cat > "$neogeo_linker_dir/rust-lld" <<'EOF'
+#!/bin/sh
+set -eu
+sysroot=$(rustc --print sysroot)
+export DYLD_LIBRARY_PATH="$sysroot/lib"
+exec "$sysroot/lib/rustlib/aarch64-apple-darwin/bin/rust-lld" "$@"
+EOF
+  chmod +x "$neogeo_linker_dir/rust-lld"
+  export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER="$neogeo_linker_dir/rust-lld"
+fi
+```
+
+```sh
 npm --prefix web ci
 npm --prefix web run build
 npm --prefix web run serve
