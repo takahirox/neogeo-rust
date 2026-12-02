@@ -1,4 +1,5 @@
 const keys = new Set();
+const speedKeys = new Set();
 const pointers = new Map();
 const dpad = document.querySelector("#dpad");
 const keyMap = [
@@ -14,6 +15,7 @@ let speedPointer;
 
 export function clear() {
   keys.clear();
+  speedKeys.clear();
   pointers.clear();
   speedPointer = undefined;
   for (const button of document.querySelectorAll(".touch [data-held]")) button.removeAttribute("data-held");
@@ -49,7 +51,10 @@ export function bind(onGesture) {
       onGesture();
     }
   });
-  window.addEventListener("keyup", event => keys.delete(event.code));
+  window.addEventListener("keyup", event => {
+    keys.delete(event.code);
+    speedKeys.delete(event.code);
+  });
   const touch = document.querySelector(".touch");
   touch.addEventListener("pointerdown", event => {
     const d = dpad.contains(event.target);
@@ -75,6 +80,15 @@ export function bind(onGesture) {
     });
   }
   const speed = document.querySelector("#hold-speed");
+  speed.addEventListener("keydown", event => {
+    if ((event.code !== "Space" && event.code !== "Enter") || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    if (!event.repeat) {
+      speedKeys.add(event.code);
+      onGesture();
+    }
+  });
+  speed.addEventListener("blur", () => speedKeys.clear());
   speed.addEventListener("pointerdown", event => {
     speed.setPointerCapture(event.pointerId);
     speedPointer = event.pointerId;
@@ -91,7 +105,7 @@ export function sample(mode) {
   const players = keyMap.map(list => list.reduce((bits, key, i) => bits | (keys.has(key) ? 1 << i : 0), 0));
   const start = [keys.has("Enter"), keys.has("KeyO")];
   const select = [keys.has("ShiftLeft") || keys.has("ShiftRight"), keys.has("KeyP")];
-  let speed = keys.has("KeyF") || speedPointer !== undefined;
+  let speed = keys.has("KeyF") || speedKeys.size > 0 || speedPointer !== undefined;
   for (const entry of pointers.values()) {
     players[0] |= entry.bits;
     start[0] ||= entry.system === "start";

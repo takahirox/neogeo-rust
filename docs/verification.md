@@ -13,18 +13,20 @@ The local environment is Darwin arm64, Rust and Cargo 1.99.0, wasm-bindgen
 0.2.130, Node 26.12.1, npm 11.20.0, Python 3.13.13, Playwright 1.65.2,
 and headless Google Chrome 158.0.8127.89. Put the Rustup toolchain and
 wasm-bindgen CLI on `PATH` when Homebrew's Rust toolchain is also installed.
+The local Wasm builds used a linker wrapper to point `rust-lld` at the
+Rustup toolchain's LLVM library on macOS.
 
 | Criterion | Local evidence and remaining work |
 | --- | --- |
-| AC1 | Formatting, Clippy with warnings denied, 22 native tests, locked Wasm build, npm install/build, 11 Chromium tests and static audit. The PR-head CI result is pending downstream publication of a PR. |
-| AC2 | Independent arithmetic/BCD, stack/order/alignment, Z80 addressing/flags/interrupt/port, vector/bank, watchdog and clock tests. The firmware marker `b105` and guest markers `ca47`, `beac` and `d1a6` follow actual instruction execution. Complete CPU conformance and retail firmware coverage remain unverified. |
-| AC3 | Native deflated ZIP and browser stored ZIP tests, 2 MiB P half ordering, odd/even C interleaving, multi-chip P, bank selection, same game in both formats, malformed input, oversize decompression, duplicate/ambiguous entries, incompatible firmware and cancelled picker. Browser privacy checks match requests to the static asset list. Proprietary/encrypted boards remain outside the baseline. |
+| AC1 | Formatting, Clippy with warnings denied, 24 native tests, locked Wasm build, npm install/build, 13 Chromium tests and static audit. The `pull_request` workflow passed at reviewed head `7a900ce`. The follow-up commit requires its own result after publication. [GitHub Actions run](https://github.com/takahirox/neogeo-rust/actions/runs/46927234498) |
+| AC2 | Independent arithmetic/BCD, stack/order/alignment, Z80 addressing/flags/interrupt/port, vector/bank, watchdog and clock tests. The 68000 regressions check both Z outcomes and instruction length for dynamic `BTST` with an immediate byte, and the vector 4 stack frame for reserved opcode `$7100`. The firmware marker `b105` and guest markers `ca47`, `beac` and `d1a6` follow actual instruction execution. Complete CPU conformance and retail firmware coverage remain unverified. |
+| AC3 | Native deflated ZIP and browser stored ZIP tests, 2 MiB P half ordering, odd/even C interleaving, multi-chip P, same game in both formats, malformed input, oversize decompression, duplicate/ambiguous entries, incompatible firmware and cancelled picker. The PROGBK1 regression switches banks with a word at `$200000` and an odd byte at `$2B92F1`, and checks that an even byte has no effect. Rapid BIOS/mode changes are also covered in Chromium. Browser privacy checks match requests to the static asset list. Proprietary/encrypted boards remain outside the baseline. |
 | AC4 | Independent pixel, VRAM, FIX priority, sprite chaining/flip, raster, SSG frequency, FM frequency/pan/release, ADPCM predictor and YM timer assertions. The guest diagnostic verifies real commands, ROM bank bytes, five level-2 IRQs, palette bytes and a finite right-only ADPCM-B effect against a left-only FM tone. Both games use SSG music and ADPCM-A effects. Hardware accuracy limits are documented. |
 | AC5 | Two 18,100-frame replays use real boot, title and start input (including MVS coin) and continue to score repeatedly. Chromium runs production Wasm with local file inputs. Native and browser PCM and RGBA hashes match. The foreground pacing measurement is below. |
-| AC6 | Desktop and mobile screenshots, file picker and help, local imports, keyboard, two simulated standard gamepads, simultaneous touch, fullscreen, scale, Pixel/CRT, mute, speed hold, focus loss and explicit pause. Hidden-tab handling is tested by simulating the browser visibility event in Chromium. Cross-engine browser behavior and exact reference screenshot parity remain unverified. |
-| AC7 | Guest-driven card and cabinet writes, recovery from an injected IndexedDB write failure, reload and export/import, shared-card write conflicts, state version/identity/corruption checks, and deterministic continuation. State loading leaves the current card and cabinet contents in place. |
+| AC6 | The [pinned reference comparison](#pinned-build-screenshot-comparison) covers desktop and mobile. Chromium also exercises local imports, keyboard, two simulated standard gamepads, simultaneous touch, fullscreen, scale, Pixel/CRT, mute, speed hold, focus loss and explicit pause. The speed button test covers Space and Enter on press and release. Hidden-tab handling is tested with a simulated visibility event. Cross-engine behavior remains unverified. |
+| AC7 | Guest-driven card and cabinet writes, recovery from an injected IndexedDB write failure, reload and export/import, state version/identity/corruption checks, and deterministic continuation. Two-tab tests cover adopting a newer card, rejecting and retaining a stale write, and saving preferences despite the conflict. State loading leaves the current card and cabinet contents in place. |
 | AC8 | Original fixture sources and license below. SHA-256 regeneration, tracked-file/static artifact checks, and empty startup request audit. No proprietary files are required. |
-| AC9 | The local production artifact is served under `/neogeo-rust/` and loads Wasm, local BIOS and playable cartridges. The workflow uploads only the validated `web/dist` on a main push. Published behavior and actual Actions settings remain pending. |
+| AC9 | The local production artifact is served under `/neogeo-rust/` and loads Wasm, local BIOS and playable cartridges. The workflow uploads only the validated `web/dist` on a main push. Pages deployment and published behavior remain pending. |
 
 ## Replay results
 
@@ -60,7 +62,7 @@ fullscreen PNGs under that directory.
 In a foreground AES pacing run after initialization, the production browser
 player averaged 59.60 frames/s over 60.003 s, with 60.001 s of PCM submitted
 to Web Audio, no measured queue restarts, and a peak scheduled lead of
-71 ms. Native AES expects about 59.60 frames/s. These measurements describe
+70 ms. Native AES expects about 59.60 frames/s. These measurements describe
 the software queue and Chrome's scheduling behavior on this machine.
 
 ## Product references
@@ -72,19 +74,33 @@ and workflow reference. The sources and issue criteria were inspected at
 [SNES source ce47213](https://github.com/takahirox/snes-rust/tree/ce472139d110c1880fe2e50866b290bb3f138069)
 and [SNES Issue #3](https://github.com/takahirox/snes-rust/issues/3).
 Desktop, phone portrait and phone landscape screenshots and Help were
-inspected on both published sites. The deployed revision of each reference
-was not independently established. [NES player](https://takahirox.github.io/nes-rust-neo/),
+also inspected on both published sites. The screenshot comparison below
+uses local builds from the pinned revisions. [NES player](https://takahirox.github.io/nes-rust-neo/),
 [SNES player](https://takahirox.github.io/snes-rust/).
 
-The player retains an empty dark display, Help in the header, the desktop file
-rail, the playback toolbar, CRT and 3× defaults, the speed hold and touch
-controls. It adapts MIT-licensed base SNES styling, with its
-[notice](../web/src/SNES-STYLE-LICENSE.txt). Changes include the wider
-320 × 224 display, a BIOS/mode selector, four arcade action buttons and
-Coin, and separate shared card and cabinet files. Mobile moves the file
-rail below the player in portrait and arranges touch controls alongside
-the display in landscape. File and save pickers use accessible dialogs.
-The CRT effect uses a CSS scanline overlay.
+### Pinned build screenshot comparison
+
+Built each player's static artifact with its `npm --prefix web ci` and
+`npm --prefix web run build` commands. For the loaded views, imported Orbit
+Salvage from the NES reference's `node tests/roms/build.mjs` build, the SNES
+reference's original diagnostic from `python3 tools/make-fixture.py .cache/smoke.sfc`,
+and Comet Catch with the AES BIOS from this repository's fixture builder.
+Headless Chrome captured 45 screenshots in isolated contexts, one per
+player, layout and view. The viewports were 1280 × 720 on desktop, iPhone 13
+emulation at 390 × 664 in portrait and 750 × 342 in landscape. The
+screenshots and three comparison sheets were generated under
+`target/evidence/reference-ui/`.
+
+| View | Comparison |
+| --- | --- |
+| Empty | The light shell, dark display and right-side desktop file rail match the reference layout. Neo Geo adds mode and BIOS controls to that rail. On portrait phones those controls follow the touch controls and toolbar, while the references put their file controls above the touch controls. In landscape Neo Geo retains a right-side file rail and the references place file actions below the display. |
+| Loaded | Each player displays guest-rendered video and the loaded file name. Neo Geo retains CRT and 3× defaults, uses a 320 × 224 canvas and CSS scanlines, and groups save-state actions in one dialog. The mobile controller uses a 2 × 2 A/B/C/D arrangement and shows Coin in MVS mode. |
+| Picker | All three offer a local file action. The NES and SNES pickers are popovers that show FDS BIOS and bundled demo options respectively. Neo Geo uses a centered modal with a dimmed backdrop, a Close button and a separate system BIOS picker in the file rail. |
+| Help | Each player opens a keyboard guide from the header. The Neo Geo guide adds second-player and arcade mappings and local BIOS and save guidance. It opens at the header edge, including on landscape phones where the references center the guide. |
+| Fullscreen | All three isolate the display and playback controls on a dark background and put touch controls beside the video in landscape. Neo Geo keeps the full toolbar visible, including volume, scale and display. At the tested landscape size, its right touch buttons overlap the video's right edge and its last visible text row is clipped. The references keep the touch buttons clear of their guest image. |
+
+The base player styling is adapted under the SNES project's MIT license.
+[Style notice](../web/src/SNES-STYLE-LICENSE.txt)
 
 ## Fixture provenance
 

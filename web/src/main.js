@@ -12,7 +12,7 @@ const biosLimit = 1024 * 1024;
 const cartridgeLimit = 192 * biosLimit;
 const stateLimit = 768 * 1024;
 const dataPrefix = new TextEncoder().encode("NGSAVE1");
-const config = ["mode", "display", "scale", "speed", "volume"];
+const config = ["display", "scale", "speed", "volume"];
 
 let player;
 let current;
@@ -50,7 +50,7 @@ function show() {
   $("empty").hidden = Boolean(player);
   $("bios-name").textContent = firmware?.name ?? "No BIOS selected";
   $("game-name").textContent = current?.name ?? "No cartridge loaded";
-  $("select-coin").textContent = ($("mode").value === "mvs") ? "Coin" : "Select";
+  $("select-coin").textContent = selectedMode === "mvs" ? "Coin" : "Select";
   $("save-kind").querySelector('[value="backup"]').disabled = current?.mode !== "mvs";
   if (current?.mode !== "mvs") $("save-kind").value = "card";
 }
@@ -126,7 +126,7 @@ function updateSettings(persist = true) {
   $("mute").textContent = muted ? "Unmute" : "Mute";
   audio.settings(Number($("volume").value) / 100, muted);
   if (persist) {
-    storage.stage("preferences", { ...Object.fromEntries(config.map(id => [id, $(id).value])), muted });
+    storage.stage("preferences", { ...Object.fromEntries(config.map(id => [id, $(id).value])), mode: selectedMode, muted });
     void flush();
   }
 }
@@ -151,13 +151,17 @@ async function replace(file, bios, mode, selectedName) {
     history = await read(statesKey, []);
     // Capture writes made while the archive and history were loading.
     collect();
+    const sharesBackup = current?.mode === "mvs" && current.backupKey === backupKey;
+    // Read only devices the new machine will adopt. Shared devices keep the
+    // outgoing machine's data and its original conflict baseline.
     const [card, backup] = await Promise.all([
-      read("card", undefined), mode === "mvs" ? read(backupKey, undefined) : undefined,
+      player ? undefined : read("card", undefined),
+      mode === "mvs" && !sharesBackup ? read(backupKey, undefined) : undefined,
     ]);
     // The old machine can advance during async reads. Prefer its current
     // data for anything shared with the incoming machine.
     const latestCard = player?.card() ?? card;
-    const latestBackup = current?.backupKey === backupKey ? player.backup() : backup;
+    const latestBackup = sharesBackup ? player.backup() : backup;
     if (latestCard) next.set_card(latestCard);
     if (latestBackup) next.set_backup(latestBackup);
   } catch (error) {
@@ -169,6 +173,7 @@ async function replace(file, bios, mode, selectedName) {
   player?.free();
   player = next;
   current = { game, system, backupKey, statesKey, file, name: selectedName, mode };
+  selectedMode = mode;
   states = history;
   firmware = bios;
   playing = true;
@@ -305,7 +310,7 @@ async function app() {
   await init();
   message("");
   const saved = await read("preferences", {});
-  for (const id of config) {
+  for (const id of ["mode", ...config]) {
     if (saved[id] !== undefined) {
       const old = $(id).value;
       $(id).value = saved[id];
@@ -377,23 +382,38 @@ async function app() {
     show();
     await flush();
   })));
+  let requestedMode;
   const changeMode = handle(async () => {
-    const mode = $("mode").value;
-    const selected = await read(`bios:${mode}`, undefined);
-    if (player && selected) {
-      try { await replace(current.file, selected, mode, current.name); }
-      catch (error) { $("mode").value = selectedMode; throw error; }
-    } else {
-      stopMachine();
-      firmware = selected;
+    while (requestedMode !== undefined) {
+      const mode = requestedMode;
+      if (mode === selectedMode) break;
+      try {
+        const selected = await read(`bios:${mode}`, undefined);
+        if (requestedMode !== mode) continue;
+        if (player && selected) {
+          await replace(current.file, selected, mode, current.name);
+        } else {
+          stopMachine();
+          firmware = selected;
+          selectedMode = mode;
+          show();
+        }
+        updateSettings();
+      } catch (error) {
+        message(error.message, true);
+      }
+      if (requestedMode === mode) break;
     }
-    selectedMode = mode;
-    show();
-    updateSettings();
+    requestedMode = undefined;
+    $("mode").value = selectedMode;
   });
   $("mode").addEventListener("change", () => {
-    if (busy) $("mode").value = selectedMode;
-    else void changeMode();
+    if (!busy || requestedMode !== undefined) {
+      requestedMode = $("mode").value;
+      if (!busy) void changeMode();
+    } else {
+      $("mode").value = selectedMode;
+    }
   });
   $("forget-bios").addEventListener("click", handle(async () => {
     stopMachine();

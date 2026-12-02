@@ -405,7 +405,8 @@ impl Bus for Board {
         let index = address as usize;
         match address {
             0x100000..=0x1fffff => self.work[index & 0xffff] = value,
-            0x2ffff0..=0x2fffff if address & 1 != 0 => self.select_bank(value),
+            // The PORT latch sees the lower byte lane of both byte and word writes.
+            0x200000..=0x2fffff if address & 1 != 0 => self.select_bank(value),
             0x300000..=0x31ffff if address & 0x81 == 1 => self.watchdog = WATCHDOG,
             0x320000..=0x33ffff if address & 1 == 0 => {
                 self.sound_bus.command = value;
@@ -656,8 +657,12 @@ mod tests {
         board.write_byte(0x3a0013, 0);
         assert_eq!(board.read_byte(0), 0x77);
         assert_eq!(board.read_byte(0x200000), 0x31);
-        board.write_byte(0x2ffff1, 1);
+        board.write_byte(0x2b92f1, 1);
         assert_eq!(board.read_byte(0x200000), 0x43);
+        board.write_byte(0x2b92f0, 0);
+        assert_eq!(board.read_byte(0x200000), 0x43);
+        board.write_word(0x200000, 0x0100);
+        assert_eq!(board.read_byte(0x200000), 0x31);
         board.write_word(0x100000, 0x1234);
         assert_eq!(board.read_word(0x110000), 0x1234);
         board.write_word(0x800000, 0x007b);
