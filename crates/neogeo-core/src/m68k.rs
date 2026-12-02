@@ -537,12 +537,16 @@ impl M68k {
                 self.pc = self.pop(bus, Size::Long)?;
                 return Ok(20);
             }
-            0x4afc | 0x4e40..=0x4e4f | 0xa000..=0xafff | 0xf000..=0xffff => {
+            0x4ac8..=0x4acf
+            | 0x4afa..=0x4aff
+            | 0x4e40..=0x4e4f
+            | 0xa000..=0xafff
+            | 0xf000..=0xffff => {
                 let (vector, saved_pc) = match op {
-                    0x4afc => (4, pc),
                     0xa000..=0xafff => (10, pc),
                     0xf000..=0xffff => (11, pc),
-                    _ => (32 + u32::from(op & 15), self.pc),
+                    0x4e40..=0x4e4f => (32 + u32::from(op & 15), self.pc),
+                    _ => (4, pc),
                 };
                 self.exception(bus, vector, saved_pc, 0)?;
                 return Ok(34);
@@ -684,6 +688,9 @@ impl M68k {
             }
             if size.is_none() && ea <= 57 {
                 let target = self.operand(bus, ea, Size::Byte)?;
+                if let Operand::Memory(address) = target {
+                    read(bus, Size::Byte, address)?;
+                }
                 target.write(
                     self,
                     bus,
@@ -785,6 +792,9 @@ impl M68k {
                         return Err(unsupported);
                     }
                     let target = self.operand(bus, ea, Size::Word)?;
+                    if let Operand::Memory(address) = target {
+                        read(bus, Size::Word, address)?;
+                    }
                     target.write(self, bus, Size::Word, self.sr.into())?;
                 } else {
                     let value = self
@@ -1139,10 +1149,18 @@ fn ea_cycles(ea: u16, size: Size) -> u32 {
 mod tests {
     use super::*;
 
+    #[derive(Debug, PartialEq)]
+    enum Access {
+        ReadByte(u32),
+        ReadWord(u32),
+        WriteByte(u32, u8),
+        WriteWord(u32, u16),
+    }
+
     #[derive(Default)]
     struct TestBus {
         memory: Vec<u8>,
-        writes: Vec<(u32, u16)>,
+        accesses: Vec<Access>,
     }
 
     impl TestBus {
@@ -1166,13 +1184,19 @@ mod tests {
 
     impl Bus for TestBus {
         fn read_byte(&mut self, address: u32) -> u8 {
+            self.accesses.push(Access::ReadByte(address));
             self.memory[address as usize]
         }
         fn write_byte(&mut self, address: u32, value: u8) {
+            self.accesses.push(Access::WriteByte(address, value));
             self.memory[address as usize] = value;
         }
+        fn read_word(&mut self, address: u32) -> u16 {
+            self.accesses.push(Access::ReadWord(address));
+            u16::from_be_bytes(self.memory[address as usize..][..2].try_into().unwrap())
+        }
         fn write_word(&mut self, address: u32, value: u16) {
-            self.writes.push((address, value));
+            self.accesses.push(Access::WriteWord(address, value));
             self.memory[address as usize..][..2].copy_from_slice(&value.to_be_bytes());
         }
     }
@@ -1181,8 +1205,15 @@ mod tests {
     fn move_long_predecrement_writes_low_word_first_then_high() {
         let mut bus = TestBus::fixture(&[0x2f3c, 0x1122, 0x3344, 0x201f]);
         let mut cpu = M68k::reset(&mut bus).unwrap();
+        bus.accesses.clear();
         cpu.step(&mut bus, 0).unwrap();
-        assert_eq!(bus.writes, [(0x6fe, 0x3344), (0x6fc, 0x1122)]);
+        assert_eq!(
+            bus.accesses[3..],
+            [
+                Access::WriteWord(0x6fe, 0x3344),
+                Access::WriteWord(0x6fc, 0x1122)
+            ]
+        );
         assert_eq!(cpu.a[7], 0x6fc);
         cpu.step(&mut bus, 0).unwrap();
         assert_eq!(cpu.d[0], 0x11223344);
@@ -1230,20 +1261,50 @@ mod tests {
         assert_eq!(cpu.step(&mut bus, 0), Ok(8));
         assert_eq!((cpu.pc, cpu.sr), (0x108, 0x271b));
         assert_eq!(cpu.d[0], 9);
-        assert!(bus.writes.is_empty());
+        assert!(
+            bus.accesses
+                .iter()
+                .all(|access| matches!(access, Access::ReadWord(_)))
+        );
     }
 
     #[test]
-    fn reserved_moveq_enters_vector_four_with_the_faulting_pc() {
-        let mut bus = TestBus::fixture(&[0x7100]);
-        bus.long(4 * 4, 0x180);
+    fn illegal_encodings_enter_vector_four_with_the_faulting_pc() {
+        for opcode in [0x7100, 0x4afa, 0x4afc, 0x4ac8] {
+            let mut bus = TestBus::fixture(&[opcode]);
+            bus.long(4 * 4, 0x180);
+            let mut cpu = M68k::reset(&mut bus).unwrap();
+            cpu.inactive_sp = 0x600;
+            cpu.set_sr(0x8015);
+            assert_eq!(cpu.step(&mut bus, 0), Ok(34));
+            assert_eq!((cpu.pc, cpu.sr, cpu.a[7]), (0x180, 0x2015, 0x6fa));
+            assert_eq!(cpu.inactive_sp, 0x600);
+            assert_eq!(&bus.memory[0x6fa..0x700], &[0x80, 0x15, 0, 0, 1, 0]);
+        }
+    }
+
+    #[test]
+    fn scc_and_move_from_sr_read_the_memory_destination_before_writing() {
+        // ST (A0)+; MOVE SR,(A1)+
+        let mut bus = TestBus::fixture(&[0x50d8, 0x40d9]);
         let mut cpu = M68k::reset(&mut bus).unwrap();
-        cpu.inactive_sp = 0x600;
-        cpu.set_sr(0x8015);
-        assert_eq!(cpu.step(&mut bus, 0), Ok(34));
-        assert_eq!((cpu.pc, cpu.sr, cpu.a[7]), (0x180, 0x2015, 0x6fa));
-        assert_eq!(cpu.inactive_sp, 0x600);
-        assert_eq!(&bus.memory[0x6fa..0x700], &[0x80, 0x15, 0, 0, 1, 0]);
+        cpu.a[0] = 0x200;
+        cpu.a[1] = 0x300;
+        bus.accesses.clear();
+        cpu.step(&mut bus, 0).unwrap();
+        cpu.step(&mut bus, 0).unwrap();
+        assert_eq!(
+            bus.accesses,
+            [
+                Access::ReadWord(0x100),
+                Access::ReadByte(0x200),
+                Access::WriteByte(0x200, 0xff),
+                Access::ReadWord(0x102),
+                Access::ReadWord(0x300),
+                Access::WriteWord(0x300, 0x2700),
+            ]
+        );
+        assert_eq!((cpu.a[0], cpu.a[1]), (0x201, 0x302));
     }
 
     #[test]

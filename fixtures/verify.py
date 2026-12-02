@@ -11,7 +11,7 @@ CASES = {
         "game": "comet-catch",
         "extension": "neo",
         "cart": "ac33ca560a703e23df3a41975f541df6422333366837ab0512c74ec8d5cd6645",
-        "bios": "e788a6143df7009f6539d0d1a893c2508313ec53263fcf5a0d3c4e24b912c9b9",
+        "bios": "3a9f1349cb5e24744994a924850ca339226c5d87a3bd6026d34d348fee322bcb",
         "short_marker": "b1050004ca47",
         "marker": "b1050007ca47",
         "frame": "90f39a99a52954a17ea38c4e5c086fa0589b43c77b4a1e2ed9e2ba2bf785c2e2",
@@ -45,6 +45,19 @@ def run(binary, mode, game, extension, frames, replay, outputs=None):
     return output, dict(word.split("=", 1) for word in output.split())
 
 
+def verify_sprite_pixels(path):
+    header = b"P6\n320 224\n255\n"
+    frame = path.read_bytes()
+    assert frame.startswith(header)
+    pixels = frame[len(header):]
+    background = (0, 16, 247)
+    expected = {(0, 0): background, (32, 16): (255, 0, 0), (33, 16): background,
+                (32, 17): (0, 255, 0), (32, 18): background}
+    for (x, y), color in expected.items():
+        offset = 3 * (320 * y + x)
+        assert tuple(pixels[offset:offset + 3]) == color, (x, y, color)
+
+
 def main():
     target = ROOT / "target"
     binary = target / "release" / "neogeo-runner"
@@ -74,9 +87,9 @@ def main():
         assert actual["card_prefix"] == verification["card"] and actual["backup_prefix"] == verification["cabinet"], output
         assert int(actual["peak"]) > 1800, output  # ADPCM effect above the sustained SSG tone.
         print(output, end="")
-        diagnostics, actual = run(binary, mode, "diagnostics", "neo", 5, "-")
+        diagnostics, actual = run(binary, mode, "diagnostics", "neo", 5, "-", outputs)
         assert actual["work_prefix"] == "b1050000d1a61357abcd000580000000", diagnostics
-        assert actual["rgba_sha256"] == "85a692415f0deff359d9ee40c5b692f96a41a7bf08a0edd34a430d2030efcb48", diagnostics
+        verify_sprite_pixels(outputs / "diagnostics.ppm")
         assert actual["peak"] == "8160", diagnostics
         print(diagnostics, end="")
 

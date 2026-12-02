@@ -104,6 +104,10 @@ async function flush() {
     if (storageIssue) message("Local storage recovered.");
     storageIssue = false;
   } catch (error) {
+    if (error instanceof storage.StateLimit) {
+      message(error.message, true);
+      return;
+    }
     storageIssue = true;
     message(error instanceof storage.DeviceConflict ? error.message
       : "Local storage failed. Save data is still available to export or retry in this tab.", true);
@@ -265,9 +269,7 @@ function renderStates() {
       $("state-dialog").close();
     }), button("Export", () => download(entry.data, "neogeo.ngstate")), button("Remove", async () => {
       states = states.filter(state => state !== entry);
-      storage.stage(current.statesKey, states);
-      renderStates();
-      await flush();
+      await changeStates({ remove: entry });
     }));
     return row;
   }));
@@ -275,10 +277,17 @@ function renderStates() {
 
 async function addState(data) {
   if (states.length >= 20) throw new Error("Remove a saved state before adding another.");
-  states = [{ taken: Date.now(), data }, ...states];
-  storage.stage(current.statesKey, states);
-  renderStates();
+  const entry = { id: crypto.getRandomValues(new Uint32Array(4)).join("-"), taken: Date.now(), data };
+  states = [entry, ...states];
+  await changeStates({ add: entry });
+}
+
+async function changeStates(change) {
+  const { statesKey } = current;
+  storage.stageState(statesKey, change);
   await flush();
+  states = await read(statesKey, states);
+  renderStates();
 }
 
 function showDialog(id) {
@@ -355,7 +364,11 @@ async function app() {
     clearTiming();
   });
   $("pick-game").addEventListener("click", () => { if (!busy) { renderLibrary(); showDialog("games-dialog"); } });
-  $("states").addEventListener("click", () => { renderStates(); showDialog("state-dialog"); });
+  $("states").addEventListener("click", handle(async () => {
+    states = await read(current.statesKey, states);
+    renderStates();
+    showDialog("state-dialog");
+  }));
   $("save-data").addEventListener("click", () => showDialog("save-dialog"));
   for (const close of document.querySelectorAll("[data-close]")) {
     close.addEventListener("click", () => close.closest("dialog").close());

@@ -7,14 +7,39 @@ function isDevice(key) {
   return key === "card" || key.startsWith("backup:");
 }
 
+function isStateList(key) {
+  return key.startsWith("states:");
+}
+
 function sameBytes(a, b) {
   return a === b || (a instanceof Uint8Array && b instanceof Uint8Array
     && a.length === b.length && a.every((value, index) => value === b[index]));
 }
 
+function editStates(stored, changes, atCapacity = () => {}) {
+  const states = (stored ?? []).slice();
+  for (const { add, remove } of changes) {
+    if (add) {
+      if (states.length >= 20) atCapacity();
+      else states.unshift(add);
+    } else {
+      const index = states.findIndex(entry => remove.id ? entry.id === remove.id
+        : !entry.id && entry.taken === remove.taken && sameBytes(entry.data, remove.data));
+      if (index !== -1) states.splice(index, 1);
+    }
+  }
+  return states;
+}
+
 export class DeviceConflict extends Error {
   constructor() {
     super("Another tab changed this save device. Export your current data before reloading.");
+  }
+}
+
+export class StateLimit extends Error {
+  constructor() {
+    super("Remove a saved state before adding another.");
   }
 }
 let connection;
@@ -40,11 +65,15 @@ function database() {
 }
 
 export async function get(key) {
-  if (pending.has(key)) return pending.get(key);
+  if (!isStateList(key) && pending.has(key)) return pending.get(key);
   const db = await database();
   return new Promise((resolve, reject) => {
     const request = db.transaction(STORE).objectStore(STORE).get(key);
     request.onsuccess = () => {
+      if (isStateList(key)) {
+        resolve(editStates(request.result, pending.get(key) ?? []));
+        return;
+      }
       if (pending.has(key)) {
         resolve(pending.get(key));
         return;
@@ -60,12 +89,17 @@ export function stage(key, data) {
   pending.set(key, data);
 }
 
+export function stageState(key, change) {
+  pending.set(key, [...(pending.get(key) ?? []), change]);
+}
+
 export function flush() {
   writing = writing.catch(() => {}).then(async () => {
     if (!pending.size) return;
     const db = await database();
     const batch = Array.from(pending);
     const conflicts = new Set();
+    let stateLimit = false;
     await new Promise((resolve, reject) => {
       const transaction = db.transaction(STORE, "readwrite");
       const store = transaction.objectStore(STORE);
@@ -73,6 +107,12 @@ export function flush() {
       transaction.onabort = () => reject(transaction.error);
       try {
         for (const [key, data] of batch) {
+          if (isStateList(key)) {
+            // Serialize each edit with other tabs in the same read/write transaction.
+            const list = store.get(key);
+            list.onsuccess = () => store.put(editStates(list.result, data, () => { stateLimit = true; }), key);
+            continue;
+          }
           if (!isDevice(key)) {
             if (data === undefined) store.delete(key);
             else store.put(data, key);
@@ -96,7 +136,9 @@ export function flush() {
       if (conflicts.has(key)) continue;
       if (isDevice(key)) deviceBaselines.set(key, data);
       if (pending.get(key) === data) pending.delete(key);
+      else if (isStateList(key)) pending.set(key, pending.get(key).slice(data.length));
     }
+    if (stateLimit) throw new StateLimit();
     if (conflicts.size) throw new DeviceConflict();
   });
   return writing;

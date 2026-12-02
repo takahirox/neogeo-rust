@@ -365,14 +365,18 @@ impl Bios {
         let mut program = take(&mut files, program_name)?;
         let fix = take(&mut files, "sfix.sfix")?;
         let mut zoom = take(&mut files, "000-lo.lo")?;
-        let sound = take(&mut files, "sm1.sm1")?;
+        let sound = match mode {
+            // Keep the identity of older AES ZIPs that included SM1.
+            Mode::Aes => files.remove("sm1.sm1"),
+            Mode::Mvs => Some(take(&mut files, "sm1.sm1")?),
+        };
         if !files.is_empty() {
-            return invalid("BIOS ZIP must contain only the four selected components");
+            return invalid("BIOS ZIP must contain only the documented components");
         }
         if program.len() != 128 * KIB
             || fix.len() != 128 * KIB
             || !matches!(zoom.len(), 0x10000 | 0x20000)
-            || sound.len() != 128 * KIB
+            || sound.as_ref().is_some_and(|rom| rom.len() != 128 * KIB)
         {
             return invalid("wrong component size for the supported BIOS layout");
         }
@@ -397,6 +401,7 @@ impl Bios {
         {
             return invalid("invalid BIOS reset vectors or program word order");
         }
+        let sound = sound.unwrap_or_default();
         let identity = identity(
             match mode {
                 Mode::Aes => b"neogeo AES BIOS v1",
@@ -559,7 +564,10 @@ pub(crate) mod tests {
         program[0x500..0x504].copy_from_slice(&[0x60, 0xfe, 0x4e, 0x71]);
         program[0x400] = if mode == Mode::Mvs { 128 } else { 0 };
         swap_words(&mut program);
-        let input = zip(&[
+        let fix = vec![0; 128 * KIB];
+        let zoom = vec![0; 64 * KIB];
+        let sound = vec![0x76; 128 * KIB];
+        let mut files: Vec<(&str, &[u8])> = vec![
             (
                 if mode == Mode::Aes {
                     "aes-bios.bin"
@@ -568,11 +576,13 @@ pub(crate) mod tests {
                 },
                 &program,
             ),
-            ("sfix.sfix", &vec![0; 128 * KIB]),
-            ("000-lo.lo", &vec![0; 64 * KIB]),
-            ("sm1.sm1", &vec![0x76; 128 * KIB]),
-        ]);
-        Bios::load(&input, mode).unwrap()
+            ("sfix.sfix", &fix),
+            ("000-lo.lo", &zoom),
+        ];
+        if mode == Mode::Mvs {
+            files.push(("sm1.sm1", &sound));
+        }
+        Bios::load(&zip(&files), mode).unwrap()
     }
 
     pub(crate) fn cart() -> Cartridge {
@@ -661,7 +671,7 @@ pub(crate) mod tests {
             ("sp-s2.sp1", &program),
             ("sfix.sfix", &firmware.fix),
             ("000-lo.lo", &firmware.zoom),
-            ("sm1.sm1", &firmware.sound),
+            ("sm1.sm1", &vec![0x76; 128 * KIB]),
         ]);
         assert!(
             Bios::load(&bad, Mode::Mvs)
@@ -677,6 +687,18 @@ pub(crate) mod tests {
                 .unwrap()
                 .to_string()
                 .contains("sfix")
+        );
+        let missing_sm1 = zip(&[
+            ("sp-s2.sp1", &program),
+            ("sfix.sfix", &firmware.fix),
+            ("000-lo.lo", &firmware.zoom),
+        ]);
+        assert!(
+            Bios::load(&missing_sm1, Mode::Mvs)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("sm1.sm1")
         );
     }
 }
