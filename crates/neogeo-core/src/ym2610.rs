@@ -134,9 +134,9 @@ impl Ym2610 {
             (0, 0x10) => {
                 // Clearing REPEAT with START still set lets the current pass finish.
                 let finishing_repeat = self.b.active && previous & 0x10 != 0 && value & 0x10 == 0;
-                if value & 1 != 0 {
+                if value & 0x80 == 0 || value & 1 != 0 {
                     self.b.active = false;
-                } else if value & 0x80 != 0 && !finishing_repeat {
+                } else if !finishing_repeat {
                     self.start_b();
                 }
             }
@@ -453,6 +453,25 @@ mod tests {
             assert_eq!(a.value, want_a);
             assert_eq!(b.value, want_b);
         }
+    }
+
+    #[test]
+    fn clearing_adpcm_b_start_silences_playback_before_sample_end() {
+        let mut chip = Ym2610::default();
+        let rom = [0x11; 256];
+        set(&mut chip, 0x11, 0xc0);
+        set(&mut chip, 0x1a, 0x80);
+        set(&mut chip, 0x1b, 0xff);
+        set(&mut chip, 0x10, 0x80);
+        chip.tick(10_000, 24_000_000, &[], &rom);
+        assert!(chip.samples.iter().any(|&sample| sample != 0));
+        assert_eq!(chip.read(2), 0);
+
+        set(&mut chip, 0x10, 0);
+        chip.samples.clear();
+        chip.tick(10_000, 24_000_000, &[], &rom);
+        assert_eq!(chip.samples, [0; 40]);
+        assert_eq!(chip.read(2), 0);
     }
 
     #[test]
