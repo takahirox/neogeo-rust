@@ -1,0 +1,116 @@
+# Issue #3 verification
+
+Source [Issue #3](https://github.com/takahirox/neogeo-rust/issues/3).
+This checkpoint provides a tested two-game AES and MVS baseline.
+GitHub Actions on a PR head and the published Pages revision require the
+corresponding upstream events. Retail BIOS boot and commercial cartridge
+behavior remain unverified. See [machine limits](emulator.md#compatibility-limits).
+
+## Local commands and environment
+
+Run the [README setup and verification commands](../README.md#verify).
+The local environment is Darwin arm64, Rust and Cargo 1.99.0, wasm-bindgen
+0.2.130, Node 26.12.1, npm 11.20.0, Python 3.13.13, Playwright 1.65.2,
+and headless Google Chrome 158.0.8127.89. Put the Rustup toolchain and
+wasm-bindgen CLI on `PATH` when Homebrew's Rust toolchain is also installed.
+
+| Criterion | Local evidence and remaining work |
+| --- | --- |
+| AC1 | Formatting, Clippy with warnings denied, 22 native tests, locked Wasm build, npm install/build, 11 Chromium tests and static audit. The PR-head CI result is pending downstream publication of a PR. |
+| AC2 | Independent arithmetic/BCD, stack/order/alignment, Z80 addressing/flags/interrupt/port, vector/bank, watchdog and clock tests. The firmware marker `b105` and guest markers `ca47`, `beac` and `d1a6` follow actual instruction execution. Complete CPU conformance and retail firmware coverage remain unverified. |
+| AC3 | Native deflated ZIP and browser stored ZIP tests, 2 MiB P half ordering, odd/even C interleaving, multi-chip P, bank selection, same game in both formats, malformed input, oversize decompression, duplicate/ambiguous entries, incompatible firmware and cancelled picker. Browser privacy checks match requests to the static asset list. Proprietary/encrypted boards remain outside the baseline. |
+| AC4 | Independent pixel, VRAM, FIX priority, sprite chaining/flip, raster, SSG frequency, FM frequency/pan/release, ADPCM predictor and YM timer assertions. The guest diagnostic verifies real commands, ROM bank bytes, five level-2 IRQs, palette bytes and a finite right-only ADPCM-B effect against a left-only FM tone. Both games use SSG music and ADPCM-A effects. Hardware accuracy limits are documented. |
+| AC5 | Two 18,100-frame replays use real boot, title and start input (including MVS coin) and continue to score repeatedly. Chromium runs production Wasm with local file inputs. Native and browser PCM and RGBA hashes match. The foreground pacing measurement is below. |
+| AC6 | Desktop and mobile screenshots, file picker and help, local imports, keyboard, two simulated standard gamepads, simultaneous touch, fullscreen, scale, Pixel/CRT, mute, speed hold, focus loss and explicit pause. Hidden-tab handling is tested by simulating the browser visibility event in Chromium. Cross-engine browser behavior and exact reference screenshot parity remain unverified. |
+| AC7 | Guest-driven card and cabinet writes, recovery from an injected IndexedDB write failure, reload and export/import, shared-card write conflicts, state version/identity/corruption checks, and deterministic continuation. State loading leaves the current card and cabinet contents in place. |
+| AC8 | Original fixture sources and license below. SHA-256 regeneration, tracked-file/static artifact checks, and empty startup request audit. No proprietary files are required. |
+| AC9 | The local production artifact is served under `/neogeo-rust/` and loads Wasm, local BIOS and playable cartridges. The workflow uploads only the validated `web/dist` on a main push. Published behavior and actual Actions settings remain pending. |
+
+## Replay results
+
+The long replay starts from the BIOS reset vectors. Comet Catch moves a
+sprite left and right and requires pressing A close to each successive
+target. Signal Light requires a coin and Start in MVS, then a new A press
+during the lit phase of a repeating target. The replay includes presses
+outside the lit phase. Both games advance through a score of nine and wrap
+to zero. The replays continue taking input for approximately five minutes
+of emulated gameplay after starting.
+
+| Guest | Import used for long replay | Mode | Wall time in emulated clocks | Max → final score | Stereo samples per channel |
+| --- | --- | --- | --- | --- | --- |
+| Comet Catch | `.neo` | AES | 303.69 s | 9 → 7 | 14,577,307 |
+| Signal Light | Split ZIP | MVS | 305.82 s | 9 → 1 | 14,679,244 |
+
+Native and Chromium both produced the following hashes. The raw fixture
+hashes are in [SHA256SUMS](../fixtures/SHA256SUMS).
+
+| Guest | Final RGBA SHA-256 | Whole-replay stereo PCM SHA-256 |
+| --- | --- | --- |
+| Comet Catch | `90f39a99a52954a17ea38c4e5c086fa0589b43c77b4a1e2ed9e2ba2bf785c2e2` | `be1f92f3871060cfefc9ea71751188cd303db5a8203a2d46bc68d637c42e39a7` |
+| Signal Light | `0967970e4c3c2fddde45773e911825846626a625a0981b5355790bd48b32536c` | `c599d6996541a2ad6900cf0826348e1dfdfdebd7c7db018a265056d9591c0bab` |
+
+The [native replay script](../fixtures/verify.py) checks boot markers,
+normalized cartridge and firmware identities, input-dependent video changes,
+score, audio, reset count and persistent devices. It writes a final PPM
+per game under `target/evidence`. The short replays cover both input
+formats for each cartridge and compare against the title screens with no
+input. The browser tests also save desktop, mobile, picker, help and
+fullscreen PNGs under that directory.
+
+In a foreground AES pacing run after initialization, the production browser
+player averaged 59.60 frames/s over 60.003 s, with 60.001 s of PCM submitted
+to Web Audio, no measured queue restarts, and a peak scheduled lead of
+71 ms. Native AES expects about 59.60 frames/s. These measurements describe
+the software queue and Chrome's scheduling behavior on this machine.
+
+## Product references
+
+The NES player was the ROM-free product reference and SNES the visual
+and workflow reference. The sources and issue criteria were inspected at
+[NES source 6b515f2](https://github.com/takahirox/nes-rust-neo/tree/6b515f2e92307b906ac30c0709c5f64d264f092e),
+[NES Issue #3](https://github.com/takahirox/nes-rust-neo/issues/3),
+[SNES source ce47213](https://github.com/takahirox/snes-rust/tree/ce472139d110c1880fe2e50866b290bb3f138069)
+and [SNES Issue #3](https://github.com/takahirox/snes-rust/issues/3).
+Desktop, phone portrait and phone landscape screenshots and Help were
+inspected on both published sites. The deployed revision of each reference
+was not independently established. [NES player](https://takahirox.github.io/nes-rust-neo/),
+[SNES player](https://takahirox.github.io/snes-rust/).
+
+The player retains an empty dark display, Help in the header, the desktop file
+rail, the playback toolbar, CRT and 3× defaults, the speed hold and touch
+controls. It adapts MIT-licensed base SNES styling, with its
+[notice](../web/src/SNES-STYLE-LICENSE.txt). Changes include the wider
+320 × 224 display, a BIOS/mode selector, four arcade action buttons and
+Coin, and separate shared card and cabinet files. Mobile moves the file
+rail below the player in portrait and arranges touch controls alongside
+the display in landscape. File and save pickers use accessible dialogs.
+The CRT effect uses a CSS scanline overlay.
+
+## Fixture provenance
+
+The [fixture builder](../fixtures/build.py) and its inputs in this
+repository are original and available under the [fixture MIT license](../fixtures/LICENSE).
+This includes the 68000 and Z80 guest programs, reset firmware, blank SFIX
+and generated zoom table, bitmap alphabet, sprite patterns, musical notes,
+and synthesized ADPCM data. The fixture build requires Python's standard
+library and does not contact third parties. The source revision is the
+implementation commit containing the builder and manifest. ZIPs store
+uncompressed members and fixed metadata for reproducible hashing.
+
+The independent candidates investigated were
+[ngdevkit 6962480](https://github.com/dciabrin/ngdevkit/tree/6962480b4aaab53c85235a383ff6ab8d59330bc1)
+and its LGPL-3.0 `nullbios` source and asset-generation rules,
+[ngdevkit-examples 0c64698](https://github.com/dciabrin/ngdevkit-examples/tree/0c64698fe5e5b5a9ae120abec53d8536d0983cbb)
+with GPL-3.0 top-level terms and distinct graphics/sample notices, and
+[neopenbios 2b28ff0](https://github.com/neogeodev/neopenbios/tree/2b28ff0f4adf296757467f179d70d0e64a847f29)
+with an ISC license and a documented list of incomplete system features.
+The mixed asset provenance of the examples and the firmware compatibility
+and toolchain questions led to choosing original, source-built fixtures.
+The runtime depends on no external emulator implementation. The fixtures
+are generated under the ignored `fixtures/generated` directory, outside
+the static build.
+
+Publication checks follow merge on `main`. Verify the Pages run for the
+published revision, empty startup under the repository path, local firmware
+and playable guest import, and the absence of game, BIOS and personal data
+requests. Record evidence at the published revision.

@@ -1,0 +1,87 @@
+/* Base player styles adapted from snes-rust. See SNES-STYLE-LICENSE.txt. */
+:root { color-scheme: light; font: 15px/1.5 system-ui, sans-serif; background: #f5f5f2; color: #252b32; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1160px; margin: auto; padding: max(22px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(22px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
+header, nav { display: flex; align-items: center; }
+header { position: relative; flex-wrap: wrap; gap: 4px 20px; margin-bottom: 16px; }
+nav { margin-inline-start: auto; gap: 12px; }
+nav a, summary { padding-block: 7px; font-size: 13px; }
+nav a { display: block; color: #285e4b; touch-action: manipulation; }
+summary { color: #58665f; }
+.controls-reference { position: absolute; z-index: 5; top: calc(100% + 4px); right: 0; width: min(350px, 100%); max-height: calc(100svh - 108px); overflow: auto; padding: 12px 16px; border: 1px solid #c9cdce; background: #fff; border-radius: 12px; box-shadow: 0 8px 32px #10201820; font-size: 13px; }
+.controls-reference h2 { margin: 0; font-size: 14px; }
+.controls-reference dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 8px 0; }
+.controls-reference dd { margin: 0; }
+h1 { font-size: 28px; line-height: 1.2; letter-spacing: -.04em; margin: 0; }
+p { margin: 8px 0; }
+button, select { font: inherit; border: 1px solid #c9cdce; border-radius: 8px; background: #fff; color: inherit; padding: 10px 16px; }
+button, summary { cursor: pointer; touch-action: manipulation; }
+button:disabled { opacity: .42; cursor: default; }
+button:hover:enabled { background: #edf0ec; }
+:focus-visible { outline: 3px solid #306e59; outline-offset: 3px; }
+.player { display: grid; grid-template-columns: minmax(0, 1fr) minmax(190px, 220px); align-items: center; gap: 16px 24px; }
+.screen { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; overflow: hidden; background: #10161b; border-radius: 12px; padding: 12px; min-width: 0; }
+.video-frame { position: relative; width: 960px; max-width: 100%; }
+.screen[data-scale="1"] .video-frame { width: 320px; }
+.screen[data-scale="2"] .video-frame { width: 640px; }
+#video { display: block; width: 100%; height: auto; image-rendering: pixelated; background: #000; }
+.screen[data-display="crt"] .video-frame::after {
+  position: absolute; inset: 0; content: ""; pointer-events: none;
+  background: repeating-linear-gradient(transparent 0 2px, #0003 2px 3px);
+}
+#empty { position: absolute; color: #aab4bb; font-size: 14px; pointer-events: none; }
+.entry { min-width: 0; display: grid; align-content: start; gap: 8px; }
+.entry label { display: grid; gap: 4px; }
+.entry span { font-size: 13px; color: #58665f; overflow-wrap: anywhere; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.toolbar button, .toolbar select { padding: 7px 10px; font-size: 13px; }
+.toolbar label { display: flex; align-items: center; gap: 4px; color: #58665f; font-size: 12px; }
+#volume { width: 64px; accent-color: #306e59; }
+.speed { display: flex; }
+.speed button { border-radius: 8px 0 0 8px; touch-action: none; min-width: 44px; }
+.speed select { border-radius: 0 8px 8px 0; }
+#status { min-height: 24px; font-size: 13px; color: #58665f; overflow-wrap: anywhere; }
+[data-error] { color: #9c3025; }
+dialog { width: min(450px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); color: inherit; background: #fff; border: 1px solid #c9cdce; border-radius: 12px; padding: 16px; overflow: auto; }
+dialog::backdrop { background: #10161b70; }
+.dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.dialog-header h2 { font-size: 16px; margin: 0; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+dialog ul { list-style: none; padding: 0; }
+dialog li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 6px; overflow-wrap: anywhere; }
+dialog li span { flex: 1 1 100%; }
+dialog button { font-size: 13px; }
+.touch { display: none; justify-content: space-between; gap: 6px; margin-top: 12px; padding-inline: 4px; user-select: none; }
+.touch button { padding: 0; height: 42px; min-width: 42px; touch-action: none; }
+.left-controls, .right-controls { display: grid; justify-items: center; gap: 6px; }
+.dpad { display: grid; grid-template: repeat(3, 42px) / repeat(3, 42px); touch-action: none; }
+.dpad button:nth-child(1) { grid-area: 1 / 2; }
+.dpad button:nth-child(2) { grid-area: 2 / 1; }
+.dpad button:nth-child(3) { grid-area: 2 / 3; }
+.dpad button:nth-child(4) { grid-area: 3 / 2; }
+.action-buttons { display: grid; grid-template: repeat(2, 42px) / repeat(2, 42px); align-content: center; height: 126px; gap: 6px; }
+.action-buttons button { border-radius: 50%; }
+.touch [data-system] { padding-inline: 12px; height: 35px; }
+.touch button[data-held] { background: #dceae2; }
+#presentation:fullscreen { background: #10161b; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 8px; overflow: auto; }
+#presentation:fullscreen .screen { padding: 0; width: 100%; }
+#presentation:fullscreen .video-frame { width: min(100%, calc((100dvh - 110px) * 320 / 224)); }
+#presentation:fullscreen .toolbar label, #presentation:fullscreen #status { color: #d7dfdd; }
+#presentation:fullscreen .touch { width: min(95%, 600px); }
+@media (pointer: coarse) { .touch { display: flex; } }
+@media (max-width: 740px) {
+  main { padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+  .player { grid-template-columns: minmax(0, 1fr); }
+  .screen { padding: 6px; }
+  .entry { grid-template-columns: 1fr 1fr; }
+  .entry label { grid-column: 1 / -1; }
+  #presentation:fullscreen .video-frame { width: min(100%, calc((100dvh - 300px) * 320 / 224)); }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 550px) {
+  #presentation { position: relative; }
+  #presentation .video-frame { width: min(100%, calc((100dvh - 102px) * 320 / 224)); }
+  #presentation .touch { position: absolute; inset: 10px 2px auto; width: auto; pointer-events: none; }
+  #presentation .touch button, #presentation .dpad { pointer-events: auto; }
+  #presentation .screen { padding-inline: 126px; }
+}

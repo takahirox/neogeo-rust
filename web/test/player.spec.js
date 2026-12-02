@@ -1,0 +1,372 @@
+import { test, expect, devices } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+const file = name => fileURLToPath(new URL(`../../fixtures/generated/${name}`, import.meta.url));
+const artifact = name => fileURLToPath(new URL(`../../target/evidence/${name}`, import.meta.url));
+
+async function select(page, mode, name) {
+  await page.locator("#mode").selectOption(mode);
+  await expect(page.locator("#select-coin")).toHaveText(mode === "mvs" ? "Coin" : "Select");
+  await page.locator("#bios-file").setInputFiles(file(`${mode}-bios.zip`));
+  await expect(page.locator("#bios-name")).toHaveText(`${mode}-bios.zip`);
+  await page.locator("#game-file").setInputFiles(file(name));
+  await expect(page.locator("#game-name")).toHaveText(name);
+  await expect(page.locator("#play")).toHaveText("Pause");
+}
+
+async function frame(page) {
+  return Number(await page.locator("canvas").getAttribute("data-frame") ?? 0);
+}
+
+async function waitFrame(page, want) {
+  await expect.poll(() => frame(page)).toBeGreaterThanOrEqual(want);
+}
+
+async function tap(page, key) {
+  await page.keyboard.down(key);
+  const start = await frame(page);
+  await waitFrame(page, start + 4);
+  await page.keyboard.up(key);
+}
+
+test("subpath boot, local picker, controls, state and ROM-free network", async ({ page }) => {
+  const requests = [];
+  const failures = [];
+  page.on("request", request => requests.push(new URL(request.url()).pathname));
+  page.on("pageerror", error => failures.push(error.message));
+  page.on("console", entry => { if (entry.type() === "error") failures.push(entry.text()); });
+  await page.goto("./");
+  await expect(page.locator("#status")).toBeEmpty();
+  await expect(page.locator("#empty")).toBeVisible();
+  await page.screenshot({ path: artifact("desktop-empty.png") });
+  await page.locator("#help summary").click();
+  await expect(page.getByRole("heading", { name: "Keyboard" })).toBeVisible();
+  await page.screenshot({ path: artifact("desktop-help.png") });
+  await page.locator("#help summary").click();
+  await page.locator("#pick-game").click();
+  await expect(page.locator("#games-dialog")).toBeVisible();
+  await page.screenshot({ path: artifact("desktop-picker.png") });
+  const chooserPromise = page.waitForEvent("filechooser");
+  await page.locator("#open-game").click();
+  const chooser = await chooserPromise;
+  await chooser.setFiles([]);
+  await expect(page.locator("#empty")).toBeVisible();
+
+  await select(page, "aes", "comet-catch.neo");
+  await waitFrame(page, 4);
+  const before = await page.locator("canvas").evaluate(c => c.toDataURL());
+  await tap(page, "Enter");
+  await tap(page, "z");
+  await expect.poll(() => page.locator("canvas").evaluate(c => c.toDataURL())).not.toBe(before);
+  await page.screenshot({ path: artifact("aes-loaded.png") });
+
+  await page.locator("#game-file").setInputFiles({ name: "broken.neo", mimeType: "application/octet-stream", buffer: Buffer.from("NEO\x01") });
+  await expect(page.locator("#status")).toContainText("invalid .neo");
+  await expect(page.locator("#game-name")).toHaveText("comet-catch.neo");
+  await page.locator("#bios-file").setInputFiles(file("mvs-bios.zip"));
+  await expect(page.locator("#status")).toContainText("aes-bios.bin");
+  await expect(page.locator("#bios-name")).toHaveText("aes-bios.zip");
+
+  await page.locator("#play").click();
+  const paused = await frame(page);
+  await page.waitForTimeout(100);
+  expect(await frame(page)).toBe(paused);
+  await page.locator("#display").selectOption("pixel");
+  await page.locator("#scale").selectOption("1");
+  await expect(page.locator(".screen")).toHaveAttribute("data-display", "pixel");
+  await expect(page.locator(".screen")).toHaveAttribute("data-scale", "1");
+  await page.locator("#mute").click();
+  await expect(page.locator("#mute")).toHaveAttribute("aria-pressed", "true");
+
+  await page.locator("#states").click();
+  await page.locator("#capture").click();
+  await expect(page.locator("#state-list li")).toHaveCount(1);
+  await page.locator("#state-dialog [data-close]").click();
+  await page.locator("#reset").click();
+  await waitFrame(page, 3);
+  await page.locator("#play").click();
+  await page.locator("#states").click();
+  await page.locator("#state-list").getByRole("button", { name: "Load", exact: true }).click();
+  await expect(page.locator("#state-dialog")).not.toBeVisible();
+  expect(await frame(page)).toBe(paused);
+  await page.locator("#fullscreen").click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe("presentation");
+  await page.screenshot({ path: artifact("aes-fullscreen.png") });
+  await page.locator("#fullscreen").click();
+
+  await page.reload();
+  await expect(page.locator("#empty")).toBeVisible();
+  await expect(page.locator("#bios-name")).toHaveText("aes-bios.zip");
+  await expect(page.locator(".screen")).toHaveAttribute("data-display", "pixel");
+  await page.locator("#pick-game").click();
+  await page.getByRole("button", { name: "comet-catch.neo", exact: true }).click();
+  await expect(page.locator("#game-name")).toHaveText("comet-catch.neo");
+  await page.locator("#save-data").click();
+  const downloadPromise = page.waitForEvent("download");
+  await page.locator("#export-save").click();
+  const download = await downloadPromise;
+  const data = await readFile(await download.path());
+  expect(data.subarray(0, 8).toString("hex")).toBe("4e47534156453101");
+  expect(data[40]).toBe(1);
+  expect(failures).toEqual([]);
+  expect(new Set(requests)).toEqual(new Set([
+    "/neogeo-rust/", "/neogeo-rust/style.css", "/neogeo-rust/main.js", "/neogeo-rust/audio.js",
+    "/neogeo-rust/controls.js", "/neogeo-rust/storage.js", "/neogeo-rust/neogeo_wasm.js",
+    "/neogeo-rust/neogeo_wasm_bg.wasm",
+  ]));
+});
+
+test.describe("touch", () => {
+  const { defaultBrowserType: _browser, ...mobile } = devices["iPhone 13"];
+  test.use(mobile);
+  test("portrait and landscape with arcade controls", async ({ page }) => {
+    await page.goto("./");
+    await expect(page.locator("#status")).toBeEmpty();
+    await page.screenshot({ path: artifact("mobile-empty.png") });
+    await select(page, "mvs", "signal-light.zip");
+    await waitFrame(page, 4);
+    const before = await page.locator("canvas").evaluate(c => c.toDataURL());
+    const cdp = await page.context().newCDPSession(page);
+    const hold = async selector => {
+      const { x, y, width, height } = await page.locator(selector).boundingBox();
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
+      const start = await frame(page);
+      await waitFrame(page, start + 4);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    await expect(page.locator("#select-coin")).toHaveText("Coin");
+    await hold("#select-coin");
+    await hold('[data-system="start"]');
+    await expect.poll(() => page.locator("canvas").evaluate(c => c.toDataURL())).not.toBe(before);
+    await page.screenshot({ path: artifact("mvs-portrait.png") });
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(page.locator("#dpad")).toBeVisible();
+    await expect(page.getByRole("button", { name: "D", exact: true })).toBeVisible();
+    const points = [];
+    for (const [index, selector] of ["[data-pad='4']", "[data-pad='16']"].entries()) {
+      const { x, y, width, height } = await page.locator(selector).boundingBox();
+      points.push({ x: x + width / 2, y: y + height / 2, id: index });
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points });
+    const input = await page.evaluate(async () => (await import("./controls.js")).sample("mvs").bits[0]);
+    expect(input).toBe(20);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => page.evaluate(async () => (await import("./controls.js")).sample("mvs").bits[0])).toBe(0);
+    await page.screenshot({ path: artifact("mvs-landscape.png") });
+  });
+});
+
+test("input release, speed hold, gamepad mapping and hidden-tab pause", async ({ page }) => {
+  await page.addInitScript(() => {
+    const fakeButton = () => ({ pressed: false, value: 0 });
+    window.testPads = Array.from({ length: 2 }, (_, index) => ({
+      index, mapping: "standard", buttons: Array.from({ length: 17 }, fakeButton), axes: [0, 0],
+    }));
+    Object.defineProperty(navigator, "getGamepads", { value: () => window.testPads });
+    Object.defineProperty(document, "hidden", { get: () => window.testHidden === true });
+  });
+  await page.goto("./");
+  await expect(page.locator("#status")).toBeEmpty();
+  await select(page, "aes", "comet-catch.neo");
+  await waitFrame(page, 4);
+  const samples = await page.evaluate(async () => {
+    const { sample } = await import("./controls.js");
+    window.testPads[0].buttons[9].pressed = true;
+    window.testPads[1].buttons[8].pressed = true;
+    window.testPads[1].buttons[3].pressed = true;
+    window.testPads[0].buttons[5].pressed = true;
+    const aes = sample("aes");
+    const mvs = sample("mvs");
+    window.dispatchEvent(new Event("blur"));
+    const released = sample("aes");
+    for (const pad of window.testPads) for (const button of pad.buttons) button.pressed = false;
+    return { aes, mvs, released };
+  });
+  expect(samples).toEqual({
+    aes: { bits: [0, 128, 9, 0], speed: true },
+    mvs: { bits: [0, 128, 1, 2], speed: true },
+    released: { bits: [0, 0, 0, 0], speed: false },
+  });
+  await page.locator("#video").focus();
+  await page.keyboard.down("f");
+  const began = await frame(page);
+  await page.waitForTimeout(350);
+  const fastFrames = await frame(page) - began;
+  await page.keyboard.up("f");
+  expect(fastFrames).toBeGreaterThan(29);
+
+  await page.evaluate(() => {
+    window.testHidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const hidden = await frame(page);
+  await page.waitForTimeout(100);
+  expect(await frame(page)).toBe(hidden);
+  await page.evaluate(() => {
+    window.testHidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await waitFrame(page, hidden + 2);
+  await page.locator("#play").click();
+  const paused = await frame(page);
+  await page.evaluate(() => {
+    window.testHidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.testHidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.waitForTimeout(100);
+  expect(await frame(page)).toBe(paused);
+});
+
+test("MVS card and cabinet exports survive a failed write and reload", async ({ page }) => {
+  await page.addInitScript(() => {
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (names, mode, options) {
+      if (window.testDenyWrites && mode === "readwrite") throw new DOMException("test write failure", "QuotaExceededError");
+      return transaction.call(this, names, mode, options);
+    };
+  });
+  await page.goto("./");
+  await expect(page.locator("#status")).toBeEmpty();
+  await select(page, "mvs", "signal-light.zip");
+  await waitFrame(page, 5);
+  await page.evaluate(() => { window.testDenyWrites = true; });
+  await tap(page, "1");
+  await tap(page, "Enter");
+  for (let i = 0; i < 30 && !(await page.locator("#status").textContent()).includes("Local storage failed"); i++) {
+    await page.keyboard.down("z");
+    await page.waitForTimeout(42);
+    await page.keyboard.up("z");
+    await page.waitForTimeout(42);
+  }
+  await expect(page.locator("#status")).toContainText("Local storage failed");
+  await page.locator("#save-data").click();
+  const exported = async () => {
+    const pending = page.waitForEvent("download");
+    await page.locator("#export-save").click();
+    return readFile(await (await pending).path());
+  };
+  const card = await exported();
+  expect(card[41]).toBeGreaterThan(0);
+  expect(card[41]).toBeLessThanOrEqual(9);
+  await page.locator("#save-kind").selectOption("backup");
+  const cabinet = await exported();
+  expect(cabinet.readUInt16BE(40)).toBe(card[41]);
+  await page.locator("#save-file").setInputFiles({ name: "memory.ngcard", mimeType: "application/octet-stream", buffer: card });
+  await expect(page.locator("#save-dialog .dialog-status")).toContainText("different device");
+  await page.evaluate(() => { window.testDenyWrites = false; });
+  await page.locator("#retry-save").click();
+  await expect(page.locator("#save-dialog .dialog-status")).toHaveText("Local storage recovered.");
+
+  await page.reload();
+  await expect(page.locator("#bios-name")).toHaveText("mvs-bios.zip");
+  await page.locator("#pick-game").click();
+  await page.getByRole("button", { name: "signal-light.zip", exact: true }).click();
+  await expect(page.locator("#game-name")).toHaveText("signal-light.zip");
+  await page.locator("#save-data").click();
+  expect(await exported()).toEqual(card);
+  await page.locator("#save-kind").selectOption("backup");
+  expect(await exported()).toEqual(cabinet);
+  const replacement = Buffer.from(cabinet);
+  replacement[41] = 7;
+  await page.locator("#save-file").setInputFiles({ name: "cabinet.ngbackup", mimeType: "application/octet-stream", buffer: replacement });
+  await expect.poll(async () => (await exported())[41]).toBe(7);
+});
+
+test("foreground gameplay holds native speed with bounded Web Audio", async ({ page }) => {
+  await page.addInitScript(() => {
+    const make = AudioContext.prototype.createBufferSource;
+    window.audioStats = { queued: 0, resets: 0, starts: 0, maxLead: 0, lastEnd: 0, context: undefined };
+    AudioContext.prototype.createBufferSource = function () {
+      const stats = window.audioStats;
+      stats.context = this;
+      const source = make.call(this);
+      const start = source.start;
+      const stop = source.stop;
+      source.start = function (time) {
+        const now = stats.context.currentTime;
+        if (stats.lastEnd && time > stats.lastEnd + 0.005) stats.resets++;
+        stats.lastEnd = time + source.buffer.duration;
+        stats.maxLead = Math.max(stats.maxLead, stats.lastEnd - now);
+        stats.queued += source.buffer.duration;
+        stats.starts++;
+        return start.call(source, time);
+      };
+      source.stop = function (...args) {
+        stats.lastEnd = 0;
+        return stop.apply(source, args);
+      };
+      return source;
+    };
+  });
+  await page.goto("./");
+  await expect(page.locator("#status")).toBeEmpty();
+  await select(page, "aes", "comet-catch.neo");
+  await waitFrame(page, 5);
+  await tap(page, "Enter");
+  await tap(page, "z");
+  await waitFrame(page, 45);
+  const stats = async () => page.evaluate(() => {
+    const { queued, resets, starts, maxLead, context } = window.audioStats;
+    return { time: performance.now(), frame: Number(document.querySelector("canvas").dataset.frame),
+      queued, resets, starts, maxLead, context: context?.state };
+  });
+  const baseline = await stats();
+  await page.waitForTimeout(60_000);
+  const end = await stats();
+  const seconds = (end.time - baseline.time) / 1000;
+  const rate = (end.frame - baseline.frame) / seconds;
+  const queued = end.queued - baseline.queued;
+  console.log(JSON.stringify({ seconds, fps: rate, queuedAudioSeconds: queued,
+    queueRestarts: end.resets - baseline.resets, queueBound: end.maxLead,
+    audioStarts: end.starts - baseline.starts, audioContext: end.context }));
+  expect(end.context).toBe("running");
+  expect(rate).toBeGreaterThan(59.6 * 0.95);
+  expect(rate).toBeLessThan(59.6 * 1.05);
+  expect(end.maxLead).toBeLessThan(0.12);
+  expect(Math.abs(queued - seconds)).toBeLessThan(seconds * 0.05);
+  expect(end.resets - baseline.resets).toBeLessThan(20);
+});
+
+test("a second tab cannot silently replace a newer shared card", async ({ page }) => {
+  await page.goto("./");
+  await expect(page.locator("#status")).toBeEmpty();
+  await select(page, "aes", "comet-catch.neo");
+  await waitFrame(page, 4);
+  const persisted = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const connection = indexedDB.open("neogeo-rust");
+      connection.onsuccess = () => resolve(connection.result);
+      connection.onerror = () => reject(connection.error);
+    });
+    try {
+      const card = new Uint8Array(2048).fill(0xff);
+      card[0] = 3;
+      const changed = db.transaction("local", "readwrite");
+      const done = new Promise((resolve, reject) => {
+        changed.oncomplete = resolve;
+        changed.onerror = reject;
+      });
+      changed.objectStore("local").put(card, "card");
+      await done;
+      return card[0];
+    } finally {
+      db.close();
+    }
+  });
+  await tap(page, "Enter");
+  await tap(page, "z");
+  await expect(page.locator("#status")).toContainText("Another tab changed");
+  await page.locator("#save-data").click();
+  const pending = page.waitForEvent("download");
+  await page.locator("#export-save").click();
+  const card = await readFile(await (await pending).path());
+  expect(card[40]).toBe(1);
+  const other = await page.context().newPage();
+  await other.goto("./");
+  const otherCard = await other.evaluate(async () => (await (await import("./storage.js")).get("card"))[0]);
+  expect(otherCard).toBe(persisted);
+  await other.close();
+});
