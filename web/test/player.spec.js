@@ -157,6 +157,49 @@ test.describe("touch", () => {
   });
 });
 
+test("rapid mode changes keep the machine, BIOS, controls and preference together", async ({ page }) => {
+  await page.goto("./");
+  await expect(page.locator("#status")).toBeEmpty();
+  const mode = page.locator("#mode");
+  await mode.selectOption("mvs");
+  await expect(page.locator("#select-coin")).toHaveText("Coin");
+  await page.locator("#bios-file").setInputFiles(file("mvs-bios.zip"));
+  await expect(page.locator("#bios-name")).toHaveText("mvs-bios.zip");
+  await select(page, "aes", "comet-catch.neo");
+  await waitFrame(page, 4);
+
+  // Hold each real replacement at the BIOS read to control the interleaving.
+  await page.evaluate(() => {
+    const arrayBuffer = File.prototype.arrayBuffer;
+    window.releaseBios = {};
+    File.prototype.arrayBuffer = async function () {
+      if (this.name.endsWith("-bios.zip")) {
+        await new Promise(resolve => { window.releaseBios[this.name] = resolve; });
+      }
+      return arrayBuffer.call(this);
+    };
+  });
+  await mode.selectOption("mvs");
+  await expect.poll(() => page.evaluate(() => !!window.releaseBios["mvs-bios.zip"])).toBe(true);
+  await mode.selectOption("aes");
+  await page.evaluate(() => window.releaseBios["mvs-bios.zip"]());
+  await expect(page.locator("#bios-name")).toHaveText("mvs-bios.zip");
+  await expect(page.locator("#select-coin")).toHaveText("Coin");
+  await expect(page.locator('#save-kind option[value="backup"]')).toBeEnabled();
+
+  await expect.poll(() => page.evaluate(() => !!window.releaseBios["aes-bios.zip"])).toBe(true);
+  await page.evaluate(() => window.releaseBios["aes-bios.zip"]());
+  await expect(page.locator("#bios-name")).toHaveText("aes-bios.zip");
+  await expect(mode).toHaveValue("aes");
+  await expect(page.locator("#select-coin")).toHaveText("Select");
+  await expect(page.locator('#save-kind option[value="backup"]')).toBeDisabled();
+  await expect(page.locator("#play")).toHaveText("Pause");
+  await expect.poll(() => page.evaluate(async () => (await (await import("./storage.js")).get("preferences")).mode)).toBe("aes");
+  await page.reload();
+  await expect(page.locator("#bios-name")).toHaveText("aes-bios.zip");
+  await expect(mode).toHaveValue("aes");
+});
+
 test("input release, speed hold, gamepad mapping and hidden-tab pause", async ({ page }) => {
   await page.addInitScript(() => {
     const fakeButton = () => ({ pressed: false, value: 0 });
@@ -195,6 +238,21 @@ test("input release, speed hold, gamepad mapping and hidden-tab pause", async ({
   const fastFrames = await frame(page) - began;
   await page.keyboard.up("f");
   expect(fastFrames).toBeGreaterThan(29);
+
+  const speed = page.locator("#hold-speed");
+  const sample = () => page.evaluate(async () => (await import("./controls.js")).sample("aes"));
+  for (const key of ["Space", "Enter"]) {
+    await speed.focus();
+    await page.keyboard.down(key);
+    expect(await sample()).toEqual({ bits: [0, 0, 0, 0], speed: true });
+    await page.keyboard.up(key);
+    expect(await sample()).toEqual({ bits: [0, 0, 0, 0], speed: false });
+  }
+  await speed.focus();
+  await page.keyboard.down("Space");
+  await page.locator("#video").focus();
+  expect((await sample()).speed).toBe(false);
+  await page.keyboard.up("Space");
 
   await page.evaluate(() => {
     window.testHidden = true;
@@ -356,6 +414,9 @@ test("a second tab cannot silently replace a newer shared card", async ({ page }
       db.close();
     }
   });
+  await page.locator("#game-file").setInputFiles(file("comet-catch.zip"));
+  await expect(page.locator("#game-name")).toHaveText("comet-catch.zip");
+  await waitFrame(page, 4);
   await tap(page, "Enter");
   await tap(page, "z");
   await expect(page.locator("#status")).toContainText("Another tab changed");
@@ -368,5 +429,37 @@ test("a second tab cannot silently replace a newer shared card", async ({ page }
   await other.goto("./");
   const otherCard = await other.evaluate(async () => (await (await import("./storage.js")).get("card"))[0]);
   expect(otherCard).toBe(persisted);
+  await other.close();
+});
+
+test("a reread adopts the saved device and a stale write leaves preferences writable", async ({ page, context }) => {
+  const other = await context.newPage();
+  await page.goto("./");
+  await other.goto("./");
+
+  const card = tab => tab.evaluate(async () => (await (await import("./storage.js")).get("card"))?.[0]);
+  const save = (tab, value) => tab.evaluate(async value => {
+    const storage = await import("./storage.js");
+    storage.stage("card", new Uint8Array(2048).fill(value));
+    await storage.flush();
+  }, value);
+
+  expect(await card(other)).toBeUndefined();
+  expect(await card(page)).toBeUndefined();
+  await save(page, 1);
+  expect(await card(other)).toBe(1);
+  await save(other, 2);
+
+  await expect(page.evaluate(async () => {
+    const storage = await import("./storage.js");
+    storage.stage("card", new Uint8Array(2048).fill(3));
+    storage.stage("preferences", { display: "pixel" });
+    await storage.flush();
+  })).rejects.toThrow("Another tab changed this save device");
+  expect(await card(page)).toBe(3);
+  expect(await card(other)).toBe(2);
+  expect(await other.evaluate(async () => (await (await import("./storage.js")).get("preferences")).display)).toBe("pixel");
+  await expect(save(page, 3)).rejects.toThrow("Another tab changed this save device");
+  expect(await card(other)).toBe(2);
   await other.close();
 });

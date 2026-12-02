@@ -637,7 +637,11 @@ impl M68k {
             return Ok(if op & 255 == 0 { 12 } else { 8 });
         }
 
-        if kind == 7 && op & 0x0100 == 0 {
+        if kind == 7 {
+            if op & 0x0100 != 0 {
+                self.exception(bus, 4, pc, 0)?;
+                return Ok(34);
+            }
             self.d[register] = Size::Byte.extend(op.into());
             self.flags(Size::Long, self.d[register]);
             return Ok(4);
@@ -716,10 +720,10 @@ impl M68k {
 
         if kind == 0 {
             let immediate_bit = op & 0xff00 == 0x0800;
+            let btst = op & 0xc0 == 0;
             if (immediate_bit || op & 0x0100 != 0)
                 && mode != 1
-                && ea <= 59
-                && (ea < 58 || op & 0xc0 == 0)
+                && (ea <= 57 || btst && (ea <= 59 || ea == 60 && !immediate_bit))
             {
                 let bit = if immediate_bit {
                     u32::from(self.fetch(bus)?)
@@ -732,6 +736,7 @@ impl M68k {
                 let value = operand.read(self, bus, size)?;
                 self.sr = (self.sr & !Z) | if value & bit == 0 { Z } else { 0 };
                 let result = match (op >> 6) & 3 {
+                    0 if ea == 60 => return Ok(8),
                     0 => return Ok(8 + ea_cycles(ea, size)),
                     1 => value ^ bit,
                     2 => value & !bit,
@@ -1211,6 +1216,34 @@ mod tests {
         assert_eq!(&bus.memory[0x6fa..0x700], &[0x21, 0, 0, 0, 1, 4]);
         assert_eq!(cpu.step(&mut bus, 0), Ok(20));
         assert_eq!((cpu.pc, cpu.sr), (0x104, 0x2100));
+    }
+
+    #[test]
+    fn dynamic_btst_reads_an_immediate_byte_and_only_changes_z() {
+        // BTST D0,#1; BTST D0,#2; NOP. D0 is reduced modulo eight.
+        let mut bus = TestBus::fixture(&[0x013c, 1, 0x013c, 2, 0x4e71]);
+        let mut cpu = M68k::reset(&mut bus).unwrap();
+        cpu.d[0] = 9;
+        cpu.sr = 0x271f;
+        assert_eq!(cpu.step(&mut bus, 0), Ok(8));
+        assert_eq!((cpu.pc, cpu.sr), (0x104, 0x271f));
+        assert_eq!(cpu.step(&mut bus, 0), Ok(8));
+        assert_eq!((cpu.pc, cpu.sr), (0x108, 0x271b));
+        assert_eq!(cpu.d[0], 9);
+        assert!(bus.writes.is_empty());
+    }
+
+    #[test]
+    fn reserved_moveq_enters_vector_four_with_the_faulting_pc() {
+        let mut bus = TestBus::fixture(&[0x7100]);
+        bus.long(4 * 4, 0x180);
+        let mut cpu = M68k::reset(&mut bus).unwrap();
+        cpu.inactive_sp = 0x600;
+        cpu.set_sr(0x8015);
+        assert_eq!(cpu.step(&mut bus, 0), Ok(34));
+        assert_eq!((cpu.pc, cpu.sr, cpu.a[7]), (0x180, 0x2015, 0x6fa));
+        assert_eq!(cpu.inactive_sp, 0x600);
+        assert_eq!(&bus.memory[0x6fa..0x700], &[0x80, 0x15, 0, 0, 1, 0]);
     }
 
     #[test]

@@ -45,8 +45,12 @@ export async function get(key) {
   return new Promise((resolve, reject) => {
     const request = db.transaction(STORE).objectStore(STORE).get(key);
     request.onsuccess = () => {
-      if (isDevice(key) && !deviceBaselines.has(key)) deviceBaselines.set(key, request.result);
-      resolve(pending.has(key) ? pending.get(key) : request.result);
+      if (pending.has(key)) {
+        resolve(pending.get(key));
+        return;
+      }
+      if (isDevice(key)) deviceBaselines.set(key, request.result);
+      resolve(request.result);
     };
     request.onerror = () => reject(request.error);
   });
@@ -61,12 +65,12 @@ export function flush() {
     if (!pending.size) return;
     const db = await database();
     const batch = Array.from(pending);
+    const conflicts = new Set();
     await new Promise((resolve, reject) => {
       const transaction = db.transaction(STORE, "readwrite");
       const store = transaction.objectStore(STORE);
-      let conflict = false;
       transaction.oncomplete = resolve;
-      transaction.onabort = () => reject(conflict ? new DeviceConflict() : transaction.error);
+      transaction.onabort = () => reject(transaction.error);
       try {
         for (const [key, data] of batch) {
           if (!isDevice(key)) {
@@ -76,12 +80,10 @@ export function flush() {
           }
           const check = store.get(key);
           check.onsuccess = () => {
-            if (conflict) return;
             if (sameBytes(check.result, deviceBaselines.get(key)) || sameBytes(check.result, data)) {
               store.put(data, key);
             } else {
-              conflict = true;
-              transaction.abort();
+              conflicts.add(key);
             }
           };
         }
@@ -91,9 +93,11 @@ export function flush() {
       }
     });
     for (const [key, data] of batch) {
+      if (conflicts.has(key)) continue;
       if (isDevice(key)) deviceBaselines.set(key, data);
       if (pending.get(key) === data) pending.delete(key);
     }
+    if (conflicts.size) throw new DeviceConflict();
   });
   return writing;
 }
