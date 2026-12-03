@@ -148,6 +148,22 @@ impl Ym2610 {
         }
         let register = self.select[bank];
         self.busy = DATA_WRITE_WAIT;
+        if (0xa0..=0xaf).contains(&register) && register & 3 != 3 {
+            // Normal and channel-three frequencies have separate high-byte latches
+            // shared across the port banks. Store them after the addressable bytes
+            // so older snapshots retain their committed pitches and register layout.
+            let latch = 256 + ((register >> 3) & 1);
+            if register & 4 != 0 {
+                self.registers[0].resize(258, 0xff);
+                self.registers[0][latch] = value & 0x3f;
+            } else {
+                if let Some(&high) = self.registers[0].get(latch).filter(|&&high| high != 0xff) {
+                    self.registers[bank][register + 4] = high;
+                }
+                self.registers[bank][register] = value;
+            }
+            return;
+        }
         let previous = std::mem::replace(&mut self.registers[bank][register], value);
         match (bank, register) {
             (0, 0x0d) => {
@@ -396,7 +412,14 @@ fn address(low: u8, high: u8) -> usize {
 
 impl Ym2610 {
     pub fn valid_state(&self, master: u32) -> bool {
-        self.registers.iter().all(|bank| bank.len() == 256)
+        self.registers[1].len() == 256
+            && match self.registers[0].get(256..) {
+                Some([]) => true,
+                Some([normal, special]) => {
+                    [normal, special].iter().all(|&&v| v <= 0x3f || v == 0xff)
+                }
+                _ => false,
+            }
             && self.select.iter().all(|&reg| reg < 256)
             && self.a.iter().all(|voice| {
                 (0..=48).contains(&voice.step) && (-2048..=2047).contains(&voice.value)
@@ -597,6 +620,71 @@ mod tests {
         chip.tick(864, 24_000_000, &[], &rom);
         assert!(!chip.b.active);
         assert_eq!(chip.b.nibble, 1024);
+    }
+
+    #[test]
+    fn fm_pitch_changes_only_when_the_low_frequency_byte_is_written() {
+        for (port, key) in [(4, 0x11), (6, 0x15)] {
+            let mut chip = Ym2610::default();
+            for (register, value) in [
+                (0xa5, 0x2a),
+                (0xa1, 0x08),
+                (0xb1, 7),
+                (0xb5, 0x80),
+                (0x31, 1),
+                (0x51, 31),
+            ] {
+                set_port(&mut chip, port, register, value);
+            }
+            set(&mut chip, 0x28, key);
+            let crossings = |chip: &mut Ym2610| {
+                chip.samples.clear();
+                chip.tick(2_400_000, 24_000_000, &[], &[]);
+                chip.samples
+                    .windows(3)
+                    .step_by(2)
+                    .filter(|samples| samples[0] <= 0 && samples[2] > 0)
+                    .count()
+            };
+            let initial = crossings(&mut chip);
+            set_port(&mut chip, port, 0xa5, 0x32);
+            let latched = crossings(&mut chip);
+            set_port(&mut chip, port, 0xa1, 0x08);
+            let committed = crossings(&mut chip);
+            assert!(
+                (43..=45).contains(&initial)
+                    && (43..=45).contains(&latched)
+                    && (87..=89).contains(&committed),
+                "port {port}: {initial}, {latched}, {committed} crossings"
+            );
+        }
+    }
+
+    #[test]
+    fn fm_frequency_latches_survive_restore_and_keep_the_two_groups_separate() {
+        let mut chip = Ym2610::default();
+        // Model a snapshot from before the latch was stored. A low-byte
+        // update can still use its committed high byte until a new high write.
+        chip.registers[0][0xa5] = 0x2a;
+        let restore = |chip: &Ym2610| -> Ym2610 {
+            let restored = bincode::deserialize(&bincode::serialize(chip).unwrap()).unwrap();
+            assert!(Ym2610::valid_state(&restored, 24_000_000));
+            restored
+        };
+        let mut chip = restore(&chip);
+        set(&mut chip, 0xa1, 0x08);
+        assert_eq!(chip.registers[0][0xa5], 0x2a);
+        set(&mut chip, 0xa5, 0xf2);
+        set(&mut chip, 0xac, 0x29);
+        let mut chip = restore(&chip);
+
+        // The low register selects the destination, including the port bank.
+        set_port(&mut chip, 6, 0xa2, 0x0a);
+        assert_eq!(&chip.registers[1][0xa2..=0xa6], &[0x0a, 0, 0, 0, 0x32]);
+        assert_eq!(chip.registers[0][0xa5], 0x2a);
+        set(&mut chip, 0xa9, 0x0b);
+        assert_eq!(chip.registers[0][0xa9], 0x0b);
+        assert_eq!(chip.registers[0][0xad], 0x29);
     }
 
     #[test]

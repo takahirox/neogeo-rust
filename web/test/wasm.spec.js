@@ -148,6 +148,21 @@ for (const { mode, game, ext } of modes) {
   });
 }
 
+test("AES BIOS with ORI.B at the reset entry boots the cartridge", async ({ page }) => {
+  await readInputs(page, ["generated/aes-ori-bios.zip", "generated/comet-catch.neo"]);
+  const marker = await page.evaluate(async () => {
+    const { default: init, Player } = await import("./neogeo_wasm.js");
+    await init();
+    const file = async index => new Uint8Array(await document.getElementById(`test-input-${index}`).files[0].arrayBuffer());
+    const player = new Player(await file(1), await file(0), "aes");
+    player.run_frame(0, 0, 0, 0);
+    const marker = Array.from(player.work_prefix().slice(0, 6));
+    player.free();
+    return marker;
+  });
+  expect(marker).toEqual([0xb1, 0x05, 0x00, 0x00, 0xca, 0x47]);
+});
+
 test("5 MiB programs expose all four banks in both formats", async ({ page }) => {
   await readInputs(page, ["generated/aes-bios.zip", "generated/program-banks.neo", "generated/program-banks.zip"]);
   const [neo, zip] = await page.evaluate(async () => {

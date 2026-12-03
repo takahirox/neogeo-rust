@@ -787,17 +787,30 @@ impl M68k {
                 let Operand::Memory(address) = self.operand(bus, ea, Size::Long)? else {
                     unreachable!()
                 };
+                if op & 0xffc0 == 0x4840 {
+                    self.push(bus, Size::Long, address)?;
+                    return Ok(8 + ea_cycles(ea, Size::Word));
+                }
+                // JMP and LEA use the control timings in MC68000 table 8-10.
+                let (jump_cycles, lea_cycles) = match ea {
+                    16..=23 => (8, 4),
+                    40..=47 | 56 | 58 => (10, 8),
+                    48..=55 | 59 => (14, 12),
+                    57 => (12, 12),
+                    _ => unreachable!(),
+                };
                 if op & 0xf1c0 == 0x41c0 {
                     self.a[register] = address;
-                } else if op & 0xffc0 == 0x4840 {
-                    self.push(bus, Size::Long, address)?;
-                } else {
-                    if op & 0x40 == 0 {
-                        self.push(bus, Size::Long, self.pc)?;
-                    }
-                    self.pc = address;
+                    return Ok(lea_cycles);
                 }
-                return Ok(8 + ea_cycles(ea, Size::Word));
+                let cycles = if op & 0x40 == 0 {
+                    self.push(bus, Size::Long, self.pc)?;
+                    jump_cycles + 8
+                } else {
+                    jump_cycles
+                };
+                self.pc = address;
+                return Ok(cycles);
             }
             if matches!(op & 0xffc0, 0x40c0 | 0x44c0 | 0x46c0) && mode != 1 && ea <= 60 {
                 if op & 0xffc0 == 0x40c0 {
@@ -1231,6 +1244,50 @@ mod tests {
         cpu.step(&mut bus, 0).unwrap();
         assert_eq!(cpu.d[0], 0x11223344);
         assert_eq!(cpu.a[7], 0x700);
+    }
+
+    #[test]
+    fn control_addressing_uses_the_68000_jump_and_lea_timings() {
+        // Motorola MC68000 User's Manual, Table 8-10.
+        for (ea, extension, jsr, jmp, lea) in [
+            (0x10, &[][..], 16, 8, 4),                 // (A0)
+            (0x28, &[0x0000][..], 18, 10, 8),          // (d16,A0)
+            (0x30, &[0x0000][..], 22, 14, 12),         // (d8,A0,D0.W)
+            (0x38, &[0x0200][..], 18, 10, 8),          // absolute word
+            (0x39, &[0x0000, 0x0200][..], 20, 12, 12), // absolute long
+            (0x3a, &[0x00fe][..], 18, 10, 8),          // (d16,PC)
+            (0x3b, &[0x007e][..], 22, 14, 12),         // (d8,PC,D0.W)
+        ] {
+            for (opcode, cycles) in [(0x4e80, jsr), (0x4ec0, jmp), (0x41c0, lea)] {
+                let mut program = vec![opcode | ea];
+                program.extend_from_slice(extension);
+                let mut bus = TestBus::fixture(&program);
+                let mut cpu = M68k::reset(&mut bus).unwrap();
+                cpu.a[0] = 0x200;
+                if ea == 0x3b {
+                    cpu.d[0] = 0x80;
+                }
+                let next_pc = 0x100 + 2 * program.len() as u32;
+                assert_eq!(
+                    cpu.step(&mut bus, 0),
+                    Ok(cycles),
+                    "opcode {:04x}",
+                    program[0]
+                );
+                if opcode == 0x41c0 {
+                    assert_eq!(cpu.a[0], 0x200);
+                    assert_eq!(cpu.pc, next_pc);
+                } else {
+                    assert_eq!(cpu.pc, 0x200);
+                }
+                if opcode == 0x4e80 {
+                    assert_eq!(cpu.a[7], 0x6fc);
+                    assert_eq!(&bus.memory[0x6fc..0x700], &next_pc.to_be_bytes());
+                } else {
+                    assert_eq!(cpu.a[7], 0x700);
+                }
+            }
+        }
     }
 
     #[test]
