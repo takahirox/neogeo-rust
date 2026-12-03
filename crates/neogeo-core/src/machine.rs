@@ -1,7 +1,9 @@
 //! Cartridge machine and master-clock scheduler.
 
 use crate::m68k::{Bus, CpuFault, M68k};
-use crate::rom::{Bios, Cartridge, Mode};
+use crate::rom::{
+    Bios, Cartridge, MAX_PROGRAM_BANK_OFFSET, Mode, PROGRAM_BANK_MASK, PROGRAM_BANK_SIZE,
+};
 use crate::video::{ACTIVE_START, LINES, VBLANK, Video};
 use crate::ym2610::Ym2610;
 use crate::z80::{self, Z80, Z80Fault};
@@ -315,11 +317,11 @@ impl Board {
     }
 
     fn select_bank(&mut self, value: u8) {
-        let offset = (usize::from(value & 3) + 1) << 20;
+        let offset = (usize::from(value & PROGRAM_BANK_MASK) + 1) * PROGRAM_BANK_SIZE;
         self.program_bank = if offset < self.cart.program.len() {
             offset
         } else {
-            1 << 20
+            PROGRAM_BANK_SIZE
         };
     }
 
@@ -351,14 +353,14 @@ impl Bus for Board {
             0..=0x0fffff => Self::rom_byte(&self.cart.program, index % self.cart.program.len()),
             0x100000..=0x1fffff => self.work[index & 0xffff],
             0x200000..=0x2fffff => {
-                let base = if self.cart.program.len() <= 0x100000 {
+                let base = if self.cart.program.len() <= PROGRAM_BANK_SIZE {
                     0
                 } else {
-                    self.program_bank.max(0x100000)
+                    self.program_bank.max(PROGRAM_BANK_SIZE)
                 };
                 Self::rom_byte(
                     &self.cart.program,
-                    base + (index & 0xfffff) % self.cart.program.len(),
+                    base + (index % PROGRAM_BANK_SIZE) % self.cart.program.len(),
                 )
             }
             0x300000..=0x31ffff if address & 1 == 0 => !self.input.players[0],
@@ -633,8 +635,8 @@ impl Snapshot {
             && (0..=512).contains(&self.sound_time.wrapping_sub(self.video_time))
             && self.work.len() == 65536
             && self.sound_bus.ram.len() == 2048
-            && self.program_bank <= 8 << 20
-            && self.program_bank.is_multiple_of(1 << 20)
+            && self.program_bank <= MAX_PROGRAM_BANK_OFFSET
+            && self.program_bank.is_multiple_of(PROGRAM_BANK_SIZE)
             && self.sound_bus.bank.iter().all(|&bank| bank <= 255 << 14)
             && (1..=WATCHDOG).contains(&self.watchdog)
             && self.video.valid_state()

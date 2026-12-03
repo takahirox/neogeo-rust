@@ -117,6 +117,46 @@ test("subpath boot, local picker, controls, state and ROM-free network", async (
   ]));
 });
 
+for (const extension of ["neo", "zip"]) {
+  test(`oversized ${extension} import preserves the active game and its saves`, async ({ page }) => {
+    await page.goto("./");
+    await select(page, "mvs", "signal-light.zip");
+    await waitFrame(page, 5);
+    await tap(page, "1");
+    await tap(page, "Enter");
+    await expect.poll(async () => {
+      await tap(page, "z");
+      await waitFrame(page, await frame(page) + 4);
+      return page.evaluate(async () => (await (await import("./storage.js")).get("card"))?.[1] ?? 0);
+    }).toBeGreaterThan(0);
+
+    async function exportSaves() {
+      await page.locator("#save-data").click();
+      const data = [];
+      for (const device of ["card", "backup"]) {
+        await page.locator("#save-kind").selectOption(device);
+        const pending = page.waitForEvent("download");
+        await page.locator("#export-save").click();
+        data.push(await readFile(await (await pending).path()));
+      }
+      await page.locator("#save-dialog [data-close]").click();
+      return data;
+    }
+
+    const [card, backup] = await exportSaves();
+    expect(card[41]).toBeGreaterThan(0);
+    expect(backup.readUInt16BE(40)).toBe(card[41]);
+    const before = await frame(page);
+
+    await page.locator("#game-file").setInputFiles(file(`oversized-program.${extension}`));
+    await expect(page.locator("#status")).toHaveText("P ROM exceeds the 5 MiB program map");
+    await expect(page.locator("#game-name")).toHaveText("signal-light.zip");
+    await expect(page.locator("#play")).toHaveText("Pause");
+    await waitFrame(page, before + 4);
+    expect(await exportSaves()).toEqual([card, backup]);
+  });
+}
+
 test("game library imports and removals preserve other tabs' games", async ({ page, context }) => {
   const other = await context.newPage();
   const games = tab => tab.locator("#game-list > li");

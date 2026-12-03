@@ -56,9 +56,10 @@ c=sprites-odd.bin,sprites-even.bin
 `p-order` accepts `chip` (swap each byte pair), `big-endian` (already
 in CPU order), and `chip-rotate` (swap the halves of one 2 MiB dump and
 then swap byte pairs). The normalized P must contain `NEO-GEO` at
-`$100`. The loader accepts P regions of 512 KiB, 1 MiB, or 2–9 MiB in 512 KiB
-increments. The modeled PROGBK1 latch uses D0 and D1 to select among four
-1 MiB banks beyond the fixed program window. S supports
+`$100`. In both formats the loader accepts P regions of 512 KiB, 1 MiB,
+or 2–5 MiB in 512 KiB increments. The map has a fixed 1 MiB window and
+four selectable 1 MiB banks. The modeled PROGBK1 latch uses D0 and D1
+to select a bank. Larger P regions are rejected at import. S supports
 32, 64 or 128 KiB, and M1 supports power-of-two sizes from 32 to 512 KiB.
 Each sample region can contain up to 16 MiB aligned to 256 bytes. C can
 contain up to 128 MiB in complete 128-byte tiles, with equally sized split

@@ -1,18 +1,20 @@
 # Issue #3 verification
 
 Source [Issue #3](https://github.com/takahirox/neogeo-rust/issues/3).
-This checkpoint provides a tested two-game AES and MVS baseline.
-GitHub Actions on a PR head and the published Pages revision require the
-corresponding upstream events. Retail BIOS boot and commercial cartridge
-behavior remain unverified. See [machine limits](emulator.md#compatibility-limits).
+These procedures verify the two-game AES and MVS baseline.
+For revision-specific CI evidence, match the `verify` run's head SHA to
+the revision under review. [PR Checks tab](https://github.com/takahirox/neogeo-rust/pull/4/checks)
+
+Retail BIOS boot and commercial cartridge behavior remain unverified.
+[Machine limits](emulator.md#compatibility-limits)
 
 ## Local commands and environment
 
-The [README setup and verification commands](../README.md#build-and-run)
-were exercised in a fresh checkout with the review fixes applied.
-The local environment is Darwin arm64, Rust and Cargo 1.99.0, wasm-bindgen
-0.2.130, Node 26.12.1, npm 11.20.0, Python 3.13.13, Playwright 1.65.2,
-and headless Google Chrome 158.0.8127.89 selected with `CHROMIUM_EXECUTABLE`.
+Run the [README setup and verification commands](../README.md#build-and-run)
+from a clean checkout. The recorded environment is Darwin arm64, Rust and
+Cargo 1.99.0, wasm-bindgen 0.2.130, Node 26.12.1, npm 11.20.0, Python
+3.13.13, Playwright 1.65.2, and headless Google Chrome 158.0.8127.89
+selected with `CHROMIUM_EXECUTABLE`.
 The documented `rust-lld` wrapper enabled both the locked Cargo Wasm build
 and the npm production build. The native runner emitted a `rust-objcopy`
 warning about `libLLVM.dylib` during debug-info stripping and completed
@@ -20,15 +22,36 @@ both gameplay replays and the diagnostics successfully.
 
 | Criterion | Local evidence and remaining work |
 | --- | --- |
-| AC1 | Formatting, Clippy with warnings denied, 36 native tests, fixture verification, both native replays, locked Wasm build, npm install/build, 19 Chromium tests, static audit and whitespace checks passed. The manually dispatched `verify` job passed earlier on PR head `07c623125e34a50c5b3c8494ffdedb0a92e4198b`. The review fixes require a passing `verify` run on the corrected PR head after publication. [Earlier GitHub Actions run](https://github.com/takahirox/neogeo-rust/actions/runs/46929674671) |
+| AC1 | Run the [README verification commands](../README.md#verify) for formatting, Clippy, native tests, fixture verification and replays, locked Wasm build, npm install/build, Chromium tests, static artifact audit and whitespace checks. Confirm the `verify` result for the current head in the PR checks. |
 | AC2 | Independent arithmetic/BCD, stack/order/alignment, Z80 addressing/flags/interrupt/port, vector/bank, watchdog and clock tests. Illegal 68000 encodings including `$1008`, `$4AFC` and `$4E7A` execute a vector 4 handler that sets a marker. The test checks the stacked faulting PC and status. Odd supervisor operand reads and writes stack status bits `$15` and `$05` respectively. `LINK A7,#-4` with SP at `$700` saves `$6FC` at `$6FC` and leaves SP at `$6F8`. Other regressions cover dynamic `BTST` with an immediate byte and destination reads before memory writes by `Scc` and `MOVE SR,<ea>`. Boot and guest audio pass in native and browser replays with an AES ZIP containing program, SFIX and L0 only. MVS requires SM1. Complete CPU conformance and retail firmware coverage remain unverified. |
-| AC3 | Native deflated ZIP and browser stored ZIP tests, 2 MiB P half ordering, odd/even C interleaving, multi-chip P, same game in both formats, malformed input, oversize decompression, duplicate/ambiguous entries, incompatible firmware and cancelled picker. The PROGBK1 tests check all four banks and every upper-bit alias with word and odd-byte writes, and verify that even-byte writes have no effect. Rapid BIOS/mode changes are also covered in Chromium. Browser privacy checks match requests to the static asset list. Proprietary/encrypted boards remain outside the baseline. |
+| AC3 | Native deflated ZIP and browser stored ZIP tests, 2 MiB P half ordering, odd/even C interleaving, multi-chip P, same game in both formats, malformed input, oversize decompression, duplicate/ambiguous entries, incompatible firmware and cancelled picker. The PROGBK1 tests check all four banks and every upper-bit alias with word and odd-byte writes, and verify that even-byte writes have no effect. The [program layout tests](#program-layout-tests) exercise the 5 MiB limit and failed import preservation in both formats. Rapid BIOS/mode changes are also covered in Chromium. Browser privacy checks match requests to the static asset list. Proprietary/encrypted boards remain outside the baseline. |
 | AC4 | Independent pixel, VRAM, FIX priority, sprite chaining/flip/shrink, raster, SSG frequency, FM frequency/pan/release, ADPCM predictor and YM timer assertions. In native and browser tests, the guest sets SCB2 to `$007F` and draws a red pixel at (32, 16) and a green pixel at (32, 17) with backdrop immediately to their right and below. Disabling either shrink setting separately made the native pixel assertion fail. The guest also verifies real commands, ROM bank bytes, five level-2 IRQs, palette bytes and a finite right-only ADPCM-B effect against a left-only FM tone. Both games use SSG music and ADPCM-A effects. The source-built Z80 drivers respect the YM2610 write windows. A focused regression checks that writes during the windows leave the address latch and data unchanged across both port pairs. Hardware accuracy limits are documented. |
 | AC5 | Two 18,100-frame replays use real boot, title and start input (including MVS coin) and continue to score repeatedly. Chromium runs production Wasm with local file inputs. Native and browser PCM and RGBA hashes match. The foreground pacing measurement is below. |
 | AC6 | The [pinned reference comparison](#pinned-build-screenshot-comparison) covers desktop and mobile. Chromium also exercises local imports, keyboard, two simulated standard gamepads, simultaneous touch, fullscreen, scale, Pixel/CRT, mute, speed hold, focus loss and explicit pause. Focused on-screen Start and A handle Enter and Space on press and release and drive a Comet Catch score. F from the focused speed selector applies the selected 3× multiplier and releases it on keyup. The speed button also supports Space and Enter. At 750 × 342 in the regular landscape view, the canvas and toolbar stay clear of the touch buttons. Chromium hit-tests Pause, Reset, the speed selector, Select and Start, and taps Pause. The existing landscape scale and fullscreen checks also pass. Hidden-tab handling is tested with a simulated visibility event. Cross-engine behavior remains unverified. |
 | AC7 | Guest-driven card and cabinet writes, reload and export/import, state version/identity/corruption checks, and deterministic continuation. With IndexedDB writes denied, Chromium switches from MVS to AES without an AES BIOS and exports the same pending cabinet bytes with the original BIOS identity. Retrying storage makes those bytes available after reload in MVS. Two-tab tests cover independent state captures that remain loadable after reload, adopting a newer card, rejecting and retaining a stale write, and saving preferences despite the conflict. State loading leaves the current card and cabinet contents in place. |
 | AC8 | Original fixture sources and license below. SHA-256 regeneration, tracked-file/static artifact checks, and empty startup request audit. No proprietary files are required. |
-| AC9 | The production artifact built from the fresh checkout is served under `/neogeo-rust/`. The Chromium smoke test loads Wasm, imports a local BIOS and cartridge, and plays the guest. The workflow uploads only the validated `web/dist` on a main push. Pages deployment and published behavior remain pending. |
+| AC9 | The Chromium smoke test serves the production artifact under `/neogeo-rust/`, loads Wasm, imports a local BIOS and cartridge, and plays the guest. The workflow uploads only the validated `web/dist` on a main push. Verify the live Pages deployment after merge. |
+
+## Program layout tests
+
+After the README setup and production build, run the checks for AC2 and AC3.
+
+```sh
+python3 fixtures/build.py --verify
+python3 fixtures/verify.py
+npm --prefix web test -- --grep '5 MiB programs|oversized .* import'
+```
+
+The 5 MiB diagnostic boots in each format with the same normalized cartridge
+identity. It reads the end of the fixed window, then records `$1111`,
+`$2222`, `$3333`, `$4444` and `$1111` after writes `$00` through
+`$04`. A word write with selector `$03` also exposes the final word of
+the program ROM. The 5.5 MiB fixture adds a partial fifth bank tagged
+`$5555` beyond the mapped region. Both formats must report
+`P ROM exceeds the 5 MiB program map`.
+The browser tests import each oversized fixture during MVS Signal Light
+gameplay and confirm that the game keeps running and both save exports
+match their pre-import bytes.
 
 ## Replay results
 
