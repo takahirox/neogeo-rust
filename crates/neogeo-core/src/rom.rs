@@ -399,14 +399,12 @@ impl Bios {
         }
         let stack = u32::from_be_bytes(program[..4].try_into().unwrap());
         let pc = u32::from_be_bytes(program[4..8].try_into().unwrap());
+        // A zero opcode at the reset entry is legal (ORI.B #imm,D0).
         if stack & 1 != 0
             || !(0x100006..=0x110000).contains(&stack)
             || pc & 1 != 0
             || !(0xc00080..0xc20000).contains(&pc)
-            || matches!(
-                &program[(pc as usize & 0x1ffff)..][..2],
-                [0xff, 0xff] | [0, 0]
-            )
+            || program[(pc as usize & 0x1ffff)..][..2] == [0xff, 0xff]
         {
             return invalid("invalid BIOS reset vectors or program word order");
         }

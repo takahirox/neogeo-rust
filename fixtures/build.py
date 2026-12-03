@@ -94,11 +94,13 @@ class M68k:
         self.immediate("b", command, 0x320000)
 
 
-def reset_program(mode):
+def reset_program(mode, ori_entry=False):
     rom = bytearray(0x20000)
     struct.pack_into(">II", rom, 0, 0x10F300, 0xC00500)
     rom[0x400:0x402] = bytes([0x80 if mode == "mvs" else 0, 1])
     code = M68k(0xC00500)
+    if ori_entry:
+        code.word(0x0000, 0x0000)  # ORI.B #0,D0 at the original reset vector.
     code.immediate("w", 7, IRQ)
     code.immediate("b", 0, 0x300001)
     code.immediate("w", 0xB105, MARKER)
@@ -475,6 +477,9 @@ def build(output, verify):
         if mode == "mvs":
             files["sm1.sm1"] = sound_rom(131072)
         archive(output / f"{mode}-bios.zip", files)
+        if mode == "aes":
+            files[filename] = reset_program(mode, ori_entry=True)
+            archive(output / "aes-ori-bios.zip", files)
     for game, short in [("Comet Catch", "comet-catch"), ("Signal Light", "signal-light")]:
         p, s, m, v, c = cartridge_game(game)
         regions = (p, s, m, v, b"", c)

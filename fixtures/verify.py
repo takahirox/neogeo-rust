@@ -73,6 +73,15 @@ def verify_program_banking(binary):
     print("5 MiB program banks verified and oversized programs rejected in both formats")
 
 
+def verify_ori_bios_entry(binary):
+    output = subprocess.check_output(
+        [binary, "aes", GENERATED / "aes-ori-bios.zip", GENERATED / "comet-catch.neo", "1"],
+        text=True,
+    )
+    assert "work_prefix=b1050000ca47" in output, output
+    print("AES BIOS with ORI.B at the reset entry reached the Comet Catch boot marker")
+
+
 def main():
     target = ROOT / "target"
     binary = target / "release" / "neogeo-runner"
@@ -80,6 +89,7 @@ def main():
                     "--target-dir", target], cwd=ROOT, check=True)
     outputs = target / "evidence"
     outputs.mkdir(exist_ok=True)
+    verify_ori_bios_entry(binary)
     verify_program_banking(binary)
     for mode, verification in CASES.items():
         game = verification["game"]
