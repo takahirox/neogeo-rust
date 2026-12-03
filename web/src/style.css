@@ -80,7 +80,7 @@ dialog button { font-size: 13px; }
 }
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 550px) {
   #presentation { position: relative; }
-  #presentation .video-frame { width: min(100%, calc((100dvh - 102px) * 320 / 224)); }
+  #presentation:not(:fullscreen) .video-frame { max-width: min(100%, calc((100dvh - 102px) * 320 / 224)); }
   #presentation .touch { position: absolute; inset: 10px 2px auto; width: auto; pointer-events: none; }
   #presentation .touch button, #presentation .dpad { pointer-events: auto; }
   #presentation .screen { padding-inline: 126px; }
