@@ -391,8 +391,9 @@ impl Bios {
         }
         zoom.truncate(64 * KIB);
         swap_words(&mut program);
+        const DESCRIPTOR: usize = 0x400;
         let hardware = if mode == Mode::Mvs { 0x80 } else { 0 };
-        if program[0x400] != hardware || program[0x401] > 2 {
+        if program[DESCRIPTOR] != hardware || program[DESCRIPTOR + 1] > 2 {
             return invalid(
                 "BIOS hardware or region descriptor is incompatible with the selected mode",
             );
@@ -407,6 +408,14 @@ impl Bios {
             || program[(pc as usize & 0x1ffff)..][..2] == [0xff, 0xff]
         {
             return invalid("invalid BIOS reset vectors or program word order");
+        }
+        // Ignore the reset vectors and descriptor when checking for zero fill.
+        if program[8..DESCRIPTOR]
+            .iter()
+            .chain(&program[DESCRIPTOR + 2..])
+            .all(|&byte| byte == 0)
+        {
+            return invalid("BIOS program ROM is erased");
         }
         let sound = sound.unwrap_or_default();
         let identity = identity(

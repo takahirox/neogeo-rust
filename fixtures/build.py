@@ -478,6 +478,12 @@ def build(output, verify):
             files["sm1.sm1"] = sound_rom(131072)
         archive(output / f"{mode}-bios.zip", files)
         if mode == "aes":
+            program = files[filename]
+            erased = bytearray(len(program))
+            erased[:8] = program[:8]
+            erased[0x400:0x402] = program[0x400:0x402]
+            files[filename] = erased
+            archive(output / "aes-erased-bios.zip", files)
             files[filename] = reset_program(mode, ori_entry=True)
             archive(output / "aes-ori-bios.zip", files)
     for game, short in [("Comet Catch", "comet-catch"), ("Signal Light", "signal-light")]:
