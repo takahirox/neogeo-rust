@@ -79,17 +79,18 @@ dialog button { font-size: 13px; }
   .entry label { grid-column: 1 / -1; }
 }
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 550px) {
-  #presentation { position: relative; }
+  #presentation:not(:fullscreen) { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #presentation:not(:fullscreen) .screen { grid-area: 1 / 1; padding-inline: 126px; }
   #presentation:not(:fullscreen) .video-frame { max-width: min(100%, calc((100dvh - 102px) * 320 / 224)); }
-  #presentation .touch { position: absolute; inset: 10px 2px auto; width: auto; pointer-events: none; }
+  #presentation:not(:fullscreen) .touch { grid-area: 1 / 1; position: relative; align-self: center; margin: 0; padding: 0; }
+  #presentation .touch { pointer-events: none; }
   #presentation .touch button, #presentation .dpad { pointer-events: auto; }
-  #presentation .screen { padding-inline: 126px; }
   #presentation:fullscreen {
     grid-template: "left video right" minmax(0, 1fr) "toolbar toolbar toolbar" auto "status status status" auto / 126px minmax(0, 1fr) 126px;
     column-gap: 8px;
   }
   #presentation:fullscreen .screen { grid-area: video; padding: 0; }
-  #presentation:fullscreen .touch { grid-column: 1 / -1; grid-row: 1; position: static; width: 100%; margin: 0; padding: 0; align-items: center; }
+  #presentation:fullscreen .touch { grid-column: 1 / -1; grid-row: 1; width: 100%; margin: 0; padding: 0; align-items: center; }
   #presentation:fullscreen .toolbar { grid-area: toolbar; }
   #presentation:fullscreen #status { grid-area: status; }
 }

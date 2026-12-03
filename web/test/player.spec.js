@@ -221,6 +221,36 @@ test.describe("touch", () => {
     expect(await width()).toBe(280);
   });
 
+  test("loaded landscape keeps the toolbar clear of touch controls", async ({ page }) => {
+    await page.setViewportSize({ width: 750, height: 342 });
+    await page.goto("./");
+    await select(page, "aes", "comet-catch.neo");
+    await waitFrame(page, 4);
+
+    const overlap = await page.locator("#presentation").evaluate(presentation => {
+      const toolbar = presentation.querySelector(".toolbar").getBoundingClientRect();
+      const video = presentation.querySelector("#video").getBoundingClientRect();
+      return [...presentation.querySelectorAll(".touch button")].filter(button => {
+        const rect = button.getBoundingClientRect();
+        return [toolbar, video].some(area => area.left < rect.right && area.right > rect.left
+          && area.top < rect.bottom && area.bottom > rect.top);
+      }).map(button => button.textContent);
+    });
+    expect(overlap).toEqual([]);
+
+    for (const selector of ["#play", "#reset", "#speed", "#select-coin", '[data-system="start"]']) {
+      const control = page.locator(selector);
+      await control.scrollIntoViewIfNeeded();
+      const hit = await control.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      });
+      expect(hit, selector).toBe(true);
+    }
+    await page.locator("#play").tap();
+    await expect(page.locator("#play")).toHaveText("Play");
+  });
+
   test("loaded landscape fullscreen keeps video clear of the controls", async ({ page }) => {
     await page.setViewportSize({ width: 750, height: 342 });
     await page.goto("./");

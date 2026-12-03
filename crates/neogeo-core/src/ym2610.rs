@@ -5,6 +5,10 @@ use crate::fm::Channel;
 
 pub const SAMPLE_RATE: u32 = 48000;
 
+// The YM2610 runs at one third of the board's master clock.
+const ADDRESS_WRITE_WAIT: u32 = 17 * 3;
+const DATA_WRITE_WAIT: u32 = 83 * 3;
+
 const ADPCM_A_UNITY_GAIN: i32 = 1 << 18;
 const ADPCM_A_GAIN: [i32; 63 + 31 + 1] = {
     // YM2610 manual: total and channel attenuation add in 0.75 dB steps.
@@ -133,13 +137,17 @@ impl Ym2610 {
     }
 
     pub fn write(&mut self, port: u16, value: u8) {
+        if self.busy != 0 {
+            return;
+        }
         let bank = usize::from((port & 2) >> 1);
         if port & 1 == 0 {
             self.select[bank] = usize::from(value);
+            self.busy = ADDRESS_WRITE_WAIT;
             return;
         }
         let register = self.select[bank];
-        self.busy = 96;
+        self.busy = DATA_WRITE_WAIT;
         let previous = std::mem::replace(&mut self.registers[bank][register], value);
         match (bank, register) {
             (0, 0x0d) => {
@@ -418,8 +426,45 @@ mod tests {
     use super::*;
 
     fn set(chip: &mut Ym2610, register: u8, value: u8) {
-        chip.write(4, register);
-        chip.write(5, value);
+        set_port(chip, 4, register, value);
+    }
+
+    fn set_port(chip: &mut Ym2610, port: u16, register: u8, value: u8) {
+        chip.tick(chip.busy, 24_000_000, &[], &[]);
+        chip.write(port, register);
+        chip.tick(ADDRESS_WRITE_WAIT, 24_000_000, &[], &[]);
+        chip.write(port + 1, value);
+    }
+
+    #[test]
+    fn writes_during_the_ym2610_wait_windows_have_no_effect() {
+        let mut chip = Ym2610::default();
+        chip.write(4, 0x31);
+        chip.tick(17 * 3, 24_000_000, &[], &[]);
+        chip.write(5, 1);
+        assert_eq!(chip.read(4), 0x80);
+
+        chip.tick(36 * 3, 24_000_000, &[], &[]);
+        chip.write(4, 0x51);
+        chip.tick(18 * 3, 24_000_000, &[], &[]);
+        chip.write(5, 31);
+        assert_eq!(chip.registers[0][0x51], 0);
+        assert_eq!(chip.registers[0][0x31], 1);
+        assert_eq!(chip.select[0], 0x31);
+
+        chip.tick(29 * 3 - 1, 24_000_000, &[], &[]);
+        assert_eq!(chip.read(4), 0x80);
+        chip.write(6, 0x08);
+        assert_eq!(chip.select[1], 0);
+        chip.tick(1, 24_000_000, &[], &[]);
+        assert_eq!(chip.read(4), 0);
+        chip.write(6, 0x08);
+        chip.tick(17 * 3 - 1, 24_000_000, &[], &[]);
+        chip.write(7, 0xdf);
+        assert_eq!(chip.registers[1][0x08], 0);
+        chip.tick(1, 24_000_000, &[], &[]);
+        chip.write(7, 0xdf);
+        assert_eq!(chip.registers[1][0x08], 0xdf);
     }
 
     #[test]
@@ -446,9 +491,10 @@ mod tests {
         set(&mut chip, 7, 0x3e);
         set(&mut chip, 8, 15);
         chip.tick(24_000, 24_000_000, &[], &[]);
-        let want: Vec<i16> = [1800, -1800, 1800]
+        // Setup ends at master clock 651. The first sample (clock 500) is silent.
+        let want: Vec<i16> = [0, 1800, -1800, 1800]
             .into_iter()
-            .zip([46, 48, 2])
+            .zip([2, 44, 48, 4])
             .flat_map(|(value, count)| std::iter::repeat_n(value, count))
             .collect();
         assert_eq!(chip.samples, want);
@@ -475,8 +521,7 @@ mod tests {
         let peak = |total: u8, channel: u8| {
             let mut chip = Ym2610::default();
             for (register, value) in [(1, total), (8, 0xc0 | channel), (0, 1)] {
-                chip.write(2, register);
-                chip.write(3, value);
+                set_port(&mut chip, 6, register, value);
             }
             chip.tick(100_000, 24_000_000, &[0x77; 256], &[]);
             chip.samples
@@ -509,7 +554,9 @@ mod tests {
         assert!(chip.samples.iter().any(|&sample| sample != 0));
         assert_eq!(chip.read(2), 0);
 
-        set(&mut chip, 0x10, 0);
+        chip.write(4, 0x10);
+        chip.tick(ADDRESS_WRITE_WAIT, 24_000_000, &[], &rom);
+        chip.write(5, 0);
         chip.samples.clear();
         chip.tick(10_000, 24_000_000, &[], &rom);
         assert_eq!(chip.samples, [0; 40]);
@@ -527,13 +574,20 @@ mod tests {
         set(&mut chip, 0x10, 0x90);
         chip.tick(9 * 864 + 100, 24_000_000, &[], &rom);
         assert_eq!(chip.b.nibble, 521);
+        chip.write(4, 0x10);
+        chip.tick(ADDRESS_WRITE_WAIT, 24_000_000, &[], &rom);
         let decoder = (chip.b.value, chip.b.step, chip.b_clock);
 
-        set(&mut chip, 0x10, 0x80);
+        chip.write(5, 0x80);
         assert_eq!(chip.b.nibble, 521);
         assert_eq!((chip.b.value, chip.b.step, chip.b_clock), decoder);
         assert!(chip.b.active);
-        chip.tick((512 - 9) * 864 - 100, 24_000_000, &[], &rom);
+        chip.tick(
+            (512 - 9) * 864 - 100 - ADDRESS_WRITE_WAIT,
+            24_000_000,
+            &[],
+            &rom,
+        );
         assert_eq!(chip.b.nibble, 1024);
         assert_eq!(chip.read(2), 0);
         chip.tick(864, 24_000_000, &[], &rom);

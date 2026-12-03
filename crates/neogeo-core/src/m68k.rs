@@ -308,7 +308,9 @@ impl M68k {
         let old = self.sr;
         self.set_sr((old | SUPERVISOR) & !0x8000);
         let function = if old & SUPERVISOR != 0 { 4 } else { 0 } | if fetch { 2 } else { 1 };
-        let status = function | if write { 0 } else { 16 } | if fetch { 0 } else { 8 };
+        // I/N describes whether an instruction is executing, independent of the
+        // program/data distinction in the function code.
+        let status = function | if write { 0 } else { 16 };
         self.push(bus, Size::Long, pc)?;
         self.push(bus, Size::Word, old.into())?;
         self.push(bus, Size::Word, opcode.into())?;
@@ -585,7 +587,8 @@ impl M68k {
             0x4e50..=0x4e57 => {
                 let index = usize::from(ea & 7);
                 let displacement = Size::Word.extend(self.fetch(bus)?.into());
-                self.push(bus, Size::Long, self.a[index])?;
+                self.a[7] = self.a[7].wrapping_sub(4);
+                write(bus, Size::Long, self.a[7], self.a[index])?;
                 self.a[index] = self.a[7];
                 self.a[7] = self.a[7].wrapping_add(displacement);
                 return Ok(16);
@@ -1231,17 +1234,37 @@ mod tests {
     }
 
     #[test]
-    fn address_error_keeps_the_odd_access_off_the_bus_and_stacks_its_details() {
-        let mut bus = TestBus::fixture(&[0x33fc, 0xabba, 0x0000, 0x0201]);
-        bus.long(12, 0x180);
+    fn link_a7_saves_the_decremented_stack_pointer() {
+        let mut bus = TestBus::fixture(&[0x4e57, 0xfffc]); // LINK A7,#-4
         let mut cpu = M68k::reset(&mut bus).unwrap();
-        assert_eq!(cpu.step(&mut bus, 0), Ok(50));
-        assert_eq!((cpu.pc, cpu.a[7]), (0x180, 0x6f2));
-        assert_eq!(
-            &bus.memory[0x6f2..0x700],
-            &[0x00, 0x0d, 0, 0, 2, 1, 0x33, 0xfc, 0x27, 0, 0, 0, 1, 0]
-        );
-        assert_eq!(bus.memory[0x201], 0);
+        assert_eq!(cpu.step(&mut bus, 0), Ok(16));
+        assert_eq!(cpu.a[7], 0x6f8);
+        assert_eq!(&bus.memory[0x6fc..0x700], &0x6fcu32.to_be_bytes());
+    }
+
+    #[test]
+    fn address_error_keeps_the_odd_access_off_the_bus_and_stacks_its_details() {
+        // MOVE.W (A0),D0 and MOVE.W D0,(A0).
+        for (opcode, status) in [(0x3010u16, 0x15), (0x3080, 0x05)] {
+            let mut bus = TestBus::fixture(&[opcode]);
+            bus.long(12, 0x180);
+            let mut cpu = M68k::reset(&mut bus).unwrap();
+            cpu.a[0] = 0x201;
+            cpu.d[0] = 0xabba;
+            let [op_hi, op_lo] = opcode.to_be_bytes();
+            assert_eq!(cpu.step(&mut bus, 0), Ok(50));
+            assert_eq!((cpu.pc, cpu.a[7]), (0x180, 0x6f2));
+            assert_eq!(
+                &bus.memory[0x6f2..0x700],
+                &[0, status, 0, 0, 2, 1, op_hi, op_lo, 0x27, 0, 0, 0, 1, 0]
+            );
+            assert!(bus.accesses.iter().all(|access| match access {
+                Access::ReadByte(address)
+                | Access::WriteByte(address, _)
+                | Access::ReadWord(address)
+                | Access::WriteWord(address, _) => !(0x201..=0x202).contains(address),
+            }));
+        }
     }
 
     #[test]

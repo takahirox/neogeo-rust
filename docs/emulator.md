@@ -14,8 +14,10 @@ and 4. The frame is 384 × 264 pixel clocks and the active area is 320 × 224.
 For title graphics and text, keep important pixels within the centered 304 ×
 224 safe area. CPU instructions are ordered on the master timeline. Raster
 timing and VRAM/palette rendering are evaluated at instruction and scanline
-boundaries, respectively. YM2610 output is mixed at 48 kHz. The modeled MVS
-cabinet has one slot, a 64 KiB backup RAM and two coin inputs.
+boundaries, respectively. YM2610 output is mixed at 48 kHz. Both YM2610 port
+pairs share a wait window of 17 chip clocks after an address write or 83
+after a data write. Writes during that window have no effect. The modeled
+MVS cabinet has one slot, a 64 KiB backup RAM and two coin inputs.
 
 ## Cartridge files
 
@@ -54,7 +56,9 @@ c=sprites-odd.bin,sprites-even.bin
 `p-order` accepts `chip` (swap each byte pair), `big-endian` (already
 in CPU order), and `chip-rotate` (swap the halves of one 2 MiB dump and
 then swap byte pairs). The normalized P must contain `NEO-GEO` at
-`$100`. P supports 512 KiB, 1 MiB, or 2–9 MiB in 512 KiB increments. S supports
+`$100`. The loader accepts P regions of 512 KiB, 1 MiB, or 2–9 MiB in 512 KiB
+increments. The modeled PROGBK1 latch uses D0 and D1 to select among four
+1 MiB banks beyond the fixed program window. S supports
 32, 64 or 128 KiB, and M1 supports power-of-two sizes from 32 to 512 KiB.
 Each sample region can contain up to 16 MiB aligned to 256 bytes. C can
 contain up to 128 MiB in complete 128-byte tiles, with equally sized split
@@ -183,7 +187,8 @@ exception vectors. The Z80 reports unsupported encodings with the program counte
   [vertical zoom ROM](https://wiki.neogeodev.org/index.php/L0_ROM),
   [color palette RAM](https://wiki.neogeodev.org/index.php/Palette_RAM)
   and [raster timer](https://wiki.neogeodev.org/index.php/Timer_interrupt).
-- [YM2610 registers](https://wiki.neogeodev.org/index.php/YM2610_registers),
+- [Yamaha YM2610 Application Manual](https://ajworld.net/neogeodev/ym2610am_en.html),
+  [YM2610 registers](https://wiki.neogeodev.org/index.php/YM2610_registers),
   [timers](https://wiki.neogeodev.org/index.php/YM2610_timers),
   [SSG](https://wiki.neogeodev.org/index.php/SSG),
   [FM](https://wiki.neogeodev.org/index.php/FM),
