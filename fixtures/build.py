@@ -147,18 +147,26 @@ def sound_rom(size):
     return rom
 
 
+def ym_write(port, address, value):
+    # OUT plus LD leaves at least 30 YM2610 clocks after the address write.
+    # Six NOPs plus OUT and the next LD leave 84 clocks after the data write.
+    load = [0x78] if value is None else [0x3E, value]  # A from B or immediate.
+    return bytes([0x3E, address, 0xD3, port, *load, 0xD3, port + 1]) + bytes(6)
+
+
 def sound_program():
     rom = sound_rom(65536)
     code = bytearray.fromhex("F5DB00D30CFEFF2800")  # PUSH AF; IN; reply; CP; JR Z
     # Store the guest's note period and enable square-wave channel A.
-    code.extend(bytes.fromhex("473E00D30478D305"))
+    code.append(0x47)  # LD B,A.
+    code.extend(ym_write(4, 0, None))
     for address, value in [(1, 2), (7, 0x3E), (8, 12)]:
-        code.extend([0x3E, address, 0xD3, 4, 0x3E, value, 0xD3, 5])
+        code.extend(ym_write(4, address, value))
     # POP AF; RETN. The handler owns B.
     code.extend(bytes.fromhex("F1ED45"))
     code[8] = len(code) - 9
     for address, value in [(0x01, 63), (0x08, 0xDF), (0x20, 3), (0, 1)]:
-        code.extend([0x3E, address, 0xD3, 6, 0x3E, value, 0xD3, 7])
+        code.extend(ym_write(6, address, value))
     code.extend(bytes.fromhex("F1ED45"))
     rom[0x66:0x66 + len(code)] = code
     return rom
@@ -362,7 +370,7 @@ def diagnostics():
         (0x51, 31), (0x81, 15), (0x28, 0x11),
         (0x11, 0x40), (0x19, 0xFF), (0x1A, 0xFF), (0x1B, 0xFF), (0x10, 0x80),
     ]:
-        driver.extend([0x3E, address, 0xD3, 4, 0x3E, value, 0xD3, 5])
+        driver.extend(ym_write(4, address, value))
     driver.extend(bytes.fromhex("F1ED45"))
     m[0x66:0x66 + len(driver)] = driver
     # Distinct sample regions; ADPCM-B is a short original nibble pattern.

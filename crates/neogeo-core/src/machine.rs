@@ -315,7 +315,7 @@ impl Board {
     }
 
     fn select_bank(&mut self, value: u8) {
-        let offset = (usize::from(value & 7) + 1) << 20;
+        let offset = (usize::from(value & 3) + 1) << 20;
         self.program_bank = if offset < self.cart.program.len() {
             offset
         } else {
@@ -679,6 +679,27 @@ mod tests {
         machine.reset().unwrap();
         assert_eq!(machine.card()[0], 0x7b);
         assert_eq!(&machine.backup().unwrap()[..2], &[0x45, 0xe0]);
+    }
+
+    #[test]
+    fn progbk1_latches_only_the_two_low_data_bits() {
+        let mut cartridge = cart();
+        cartridge.program.resize(5 << 20, 0);
+        cartridge.program[3 << 20] = 0x54;
+        cartridge.program[4 << 20] = 0x65;
+        let mut machine = Machine::new(cartridge, firmware(Mode::Mvs)).unwrap();
+        let board = &mut machine.board;
+        assert_eq!(board.read_byte(0x200000), 0x31);
+        for (bank, marker) in [0x31, 0x43, 0x54, 0x65].into_iter().enumerate() {
+            for alias in (0..=0xfc).step_by(4) {
+                let value = bank as u8 | alias;
+                board.write_byte(0x2b92f1, value);
+                assert_eq!(board.read_byte(0x200000), marker, "byte 0x{value:02x}");
+                board.write_byte(0x2b92f1, (bank as u8 + 1) & 3);
+                board.write_word(0x200000, 0xa500 | u16::from(value));
+                assert_eq!(board.read_byte(0x200000), marker, "word 0xa5{value:02x}");
+            }
+        }
     }
 
     #[test]

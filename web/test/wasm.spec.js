@@ -23,7 +23,7 @@ async function readInputs(page, names) {
 const modes = [
   { mode: "aes", game: "comet-catch", ext: "neo", marker: "b1050004ca47", peakFloor: 1800,
     frame: "d016cb23dbfa0e337b6b9c7177c6a71aefc773e1503b5e6b6bda6d294070a89f",
-    audio: "2f96af0e59de8dbedb6eefbea519e73dda7b7407da3310f6aa96cd0d38efa726" },
+    audio: "c1b714b3f521a180e1ea7d309ffd103f5d14b0dc0d8700a51750e783cb886681" },
   { mode: "mvs", game: "signal-light", ext: "zip", marker: "b1050001beac", peakFloor: 1800,
     frame: "0967970e4c3c2fddde45773e911825846626a625a0981b5355790bd48b32536c",
     audio: "a042a08989d26028412f70a2b847818e6f95301e2aa7a6efb8a844a1bedb4c53" },
@@ -100,12 +100,12 @@ for (const target of modes) {
 const longEvidence = {
   aes: {
     frame: "90f39a99a52954a17ea38c4e5c086fa0589b43c77b4a1e2ed9e2ba2bf785c2e2",
-    audio: "be1f92f3871060cfefc9ea71751188cd303db5a8203a2d46bc68d637c42e39a7",
+    audio: "8806b0263b8c69e4afc6dee2601dec750bd8a5bc80ebb4466853dc6030e92ffe",
     marker: "b1050007ca47", samples: 14577307,
   },
   mvs: {
     frame: "0967970e4c3c2fddde45773e911825846626a625a0981b5355790bd48b32536c",
-    audio: "c599d6996541a2ad6900cf0826348e1dfdfdebd7c7db018a265056d9591c0bab",
+    audio: "c943c92a04d56cb4483c4bf01780423e42213c8516fb51b0b0724cd011d46098",
     marker: "b1050001beac", samples: 14679244,
   },
 };
