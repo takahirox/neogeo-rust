@@ -204,6 +204,23 @@ test("two tabs preserve and load independent save-state captures", async ({ page
 test.describe("touch", () => {
   const { defaultBrowserType: _browser, ...mobile } = devices["iPhone 13"];
   test.use(mobile);
+  test("loaded landscape caps the selected scale to available space", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 500 });
+    await page.goto("./");
+    await select(page, "aes", "comet-catch.neo");
+    await waitFrame(page, 4);
+
+    const width = () => page.locator("#video").evaluate(canvas => canvas.getBoundingClientRect().width);
+    for (const [scale, expected] of [["3", 356], ["2", 356], ["1", 320]]) {
+      await page.locator("#scale").selectOption(scale);
+      expect(await width(), `canvas width at ${scale}×`).toBe(expected);
+    }
+    await page.setViewportSize({ width: 844, height: 390 });
+    expect(await width()).toBe(300);
+    await page.setViewportSize({ width: 900, height: 298 });
+    expect(await width()).toBe(280);
+  });
+
   test("loaded landscape fullscreen keeps video clear of the controls", async ({ page }) => {
     await page.setViewportSize({ width: 750, height: 342 });
     await page.goto("./");

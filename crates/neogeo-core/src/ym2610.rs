@@ -5,6 +5,21 @@ use crate::fm::Channel;
 
 pub const SAMPLE_RATE: u32 = 48000;
 
+const ADPCM_A_UNITY_GAIN: i32 = 1 << 18;
+const ADPCM_A_GAIN: [i32; 63 + 31 + 1] = {
+    // YM2610 manual: total and channel attenuation add in 0.75 dB steps.
+    // Generate fixed-point gains at compile time using 10^(-0.75 / 20) per step.
+    let mut gains = [0; 63 + 31 + 1];
+    let mut gain = ADPCM_A_UNITY_GAIN as f64;
+    let mut step = 0;
+    while step < gains.len() {
+        gains[step] = (gain + 0.5) as i32;
+        gain *= 0.917_275_935_389_779_6;
+        step += 1;
+    }
+    gains
+};
+
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 struct Adpcm {
     nibble: usize,
@@ -306,8 +321,8 @@ impl Ym2610 {
         for (channel, voice) in self.a.iter().enumerate().filter(|(_, voice)| voice.active) {
             let control = self.registers[1][8 + channel];
             let attenuation =
-                u32::from(63 - (self.registers[1][1] & 63)) + u32::from(31 - (control & 31));
-            let output = (voice.value * 2) >> (attenuation / 8).min(15);
+                usize::from(63 - (self.registers[1][1] & 63)) + usize::from(31 - (control & 31));
+            let output = voice.value * 2 * ADPCM_A_GAIN[attenuation] / ADPCM_A_UNITY_GAIN;
             if control & 128 != 0 {
                 left += output;
             }
@@ -452,6 +467,33 @@ mod tests {
             b.decode_b(cb);
             assert_eq!(a.value, want_a);
             assert_eq!(b.value, want_b);
+        }
+    }
+
+    #[test]
+    fn adpcm_a_total_and_channel_levels_attenuate_in_three_quarter_db_steps() {
+        let peak = |total: u8, channel: u8| {
+            let mut chip = Ym2610::default();
+            for (register, value) in [(1, total), (8, 0xc0 | channel), (0, 1)] {
+                chip.write(2, register);
+                chip.write(3, value);
+            }
+            chip.tick(100_000, 24_000_000, &[0x77; 256], &[]);
+            chip.samples
+                .iter()
+                .map(|sample| sample.abs())
+                .max()
+                .unwrap()
+        };
+        let full = peak(63, 31);
+        assert!(full > 3000);
+        for (total, channel, steps) in [(62, 31, 1), (63, 30, 1), (62, 30, 2), (59, 27, 8)] {
+            let attenuated = peak(total, channel);
+            let expected = f64::from(full) * 10.0_f64.powf(-0.75 * f64::from(steps) / 20.0);
+            assert!(
+                (f64::from(attenuated) - expected).abs() <= 3.0,
+                "total {total}, channel {channel}: peak {attenuated} from {full}, expected {expected:.1}"
+            );
         }
     }
 
