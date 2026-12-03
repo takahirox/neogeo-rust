@@ -117,6 +117,47 @@ test("subpath boot, local picker, controls, state and ROM-free network", async (
   ]));
 });
 
+test("erased AES BIOS import preserves the paused game and its memory card", async ({ page }) => {
+  await page.goto("./");
+  await select(page, "aes", "comet-catch.neo");
+  await waitFrame(page, 4);
+  await tap(page, "Enter");
+  await tap(page, "z");
+  await page.locator("#play").click();
+  const paused = await frame(page);
+  const screenshot = () => page.locator("canvas").evaluate(canvas => canvas.toDataURL());
+  const before = await screenshot();
+
+  async function exportCard() {
+    await page.locator("#save-data").click();
+    const pending = page.waitForEvent("download");
+    await page.locator("#export-save").click();
+    const data = await readFile(await (await pending).path());
+    await page.locator("#save-dialog [data-close]").click();
+    return data;
+  }
+
+  const card = await exportCard();
+  expect(card[40]).toBe(1);
+  await page.locator("#bios-file").setInputFiles(file("aes-erased-bios.zip"));
+  await expect(page.locator("#status[data-error]")).toHaveText("BIOS program ROM is erased");
+  await expect(page.locator("#bios-name")).toHaveText("aes-bios.zip");
+  await expect(page.locator("#game-name")).toHaveText("comet-catch.neo");
+  await expect(page.locator("#play")).toHaveText("Play");
+  expect(await frame(page)).toBe(paused);
+  expect(await screenshot()).toBe(before);
+  expect(await exportCard()).toEqual(card);
+
+  await page.locator("#play").click();
+  await waitFrame(page, paused + 4);
+  await page.reload();
+  await expect(page.locator("#bios-name")).toHaveText("aes-bios.zip");
+  await page.locator("#pick-game").click();
+  await page.getByRole("button", { name: "comet-catch.neo", exact: true }).click();
+  await expect(page.locator("#game-name")).toHaveText("comet-catch.neo");
+  expect(await exportCard()).toEqual(card);
+});
+
 for (const extension of ["neo", "zip"]) {
   test(`oversized ${extension} import preserves the active game and its saves`, async ({ page }) => {
     await page.goto("./");

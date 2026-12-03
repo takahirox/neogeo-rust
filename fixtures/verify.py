@@ -73,7 +73,15 @@ def verify_program_banking(binary):
     print("5 MiB program banks verified and oversized programs rejected in both formats")
 
 
-def verify_ori_bios_entry(binary):
+def verify_bios_reset_entry(binary):
+    result = subprocess.run(
+        [binary, "aes", GENERATED / "aes-erased-bios.zip", GENERATED / "comet-catch.neo", "120"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 1 and not result.stdout, (result.returncode, result.stdout, result.stderr)
+    assert result.stderr.strip() == "BIOS program ROM is erased", result.stderr
+    print("Erased AES BIOS with intact reset vectors and descriptor rejected before boot")
+
     output = subprocess.check_output(
         [binary, "aes", GENERATED / "aes-ori-bios.zip", GENERATED / "comet-catch.neo", "1"],
         text=True,
@@ -89,7 +97,7 @@ def main():
                     "--target-dir", target], cwd=ROOT, check=True)
     outputs = target / "evidence"
     outputs.mkdir(exist_ok=True)
-    verify_ori_bios_entry(binary)
+    verify_bios_reset_entry(binary)
     verify_program_banking(binary)
     for mode, verification in CASES.items():
         game = verification["game"]
