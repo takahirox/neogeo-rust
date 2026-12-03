@@ -148,6 +148,28 @@ for (const { mode, game, ext } of modes) {
   });
 }
 
+test("5 MiB programs expose all four banks in both formats", async ({ page }) => {
+  await readInputs(page, ["generated/aes-bios.zip", "generated/program-banks.neo", "generated/program-banks.zip"]);
+  const [neo, zip] = await page.evaluate(async () => {
+    const { default: init, Player } = await import("./neogeo_wasm.js");
+    await init();
+    const file = async index => new Uint8Array(await document.getElementById(`test-input-${index}`).files[0].arrayBuffer());
+    const bios = await file(0);
+    const results = [];
+    for (const index of [1, 2]) {
+      const player = new Player(await file(index), bios, "aes");
+      player.run_frame(0, 0, 0, 0);
+      const marker = Array.from(player.work_prefix(), byte => byte.toString(16).padStart(2, "0")).join("");
+      results.push({ marker, identity: player.cartridge_id() });
+      player.load_state(player.save_state());
+      player.free();
+    }
+    return results;
+  });
+  expect(neo.marker).toBe("b105f1ed111122223333444411114ead");
+  expect(zip).toEqual(neo);
+});
+
 test("guest diagnostics program both CPUs, sprite shrink, raster IRQ and stereo sound", async ({ page }) => {
   await readInputs(page, ["generated/aes-bios.zip", "generated/diagnostics.neo", "generated/comet-catch.neo"]);
   const evidence = await page.evaluate(async () => {

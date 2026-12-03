@@ -382,6 +382,32 @@ def diagnostics():
     return chip_order(p), flat_graphics(), m, bytes(256), vb, sprite
 
 
+def program_banking(size):
+    bank_size = 1024 * 1024
+    code = M68k(0x200)
+    code.read("w", 0x0FFFFE, 0)
+    code.write("w", 0, MARKER + 2)
+    for select in range(5):
+        code.immediate("b", select, 0x2FFFF1)
+        code.read("w", 0x200000, 0)
+        code.write("w", 0, MARKER + 4 + select * 2)
+    code.immediate("w", 3, 0x2FFFF0)
+    code.read("w", 0x2FFFFE, 0)
+    code.write("w", 0, MARKER + 14)
+    code.word(0x60FE)  # BRA.S to itself.
+
+    p = bytearray(size)
+    p[0x100:0x108] = b"NEO-GEO\x00"
+    struct.pack_into(">HI", p, 0x122, 0x4EF9, 0x200)
+    program = code.finish()
+    p[0x200:0x200 + len(program)] = program
+    struct.pack_into(">H", p, bank_size - 2, 0xF1ED)
+    for bank, offset in enumerate(range(bank_size, size, bank_size), 1):
+        struct.pack_into(">H", p, offset, bank * 0x1111)
+    struct.pack_into(">H", p, 5 * bank_size - 2, 0x4EAD)
+    return chip_order(p), flat_graphics(), sound_rom(32768), b"", b"", bytes(128)
+
+
 def write_neo(path, title, regions):
     header = bytearray(4096)
     struct.pack_into("<4s6I", header, 0, b"NEO\x01", *map(len, regions))
@@ -404,6 +430,19 @@ def archive(path, files):
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             output.writestr(info, data)
+
+
+def write_split_zip(path, prefix, regions):
+    p, s, m, v, vb, c = regions
+    assert not vb  # Conventional names use a single sample region.
+    files = {
+        f"{prefix}-p1.bin": p[:0x100000], f"{prefix}-p2.bin": p[0x100000:],
+        f"{prefix}-s1.bin": s, f"{prefix}-m1.bin": m,
+        f"{prefix}-c1.bin": bytes(c[::2]), f"{prefix}-c2.bin": bytes(c[1::2]),
+    }
+    if v:
+        files[f"{prefix}-v1.bin"] = v
+    archive(path, files)
 
 
 def long_replay(game, short):
@@ -438,14 +477,15 @@ def build(output, verify):
         archive(output / f"{mode}-bios.zip", files)
     for game, short in [("Comet Catch", "comet-catch"), ("Signal Light", "signal-light")]:
         p, s, m, v, c = cartridge_game(game)
+        regions = (p, s, m, v, b"", c)
         (output / f"{short}.replay").write_text(long_replay(game, short), encoding="ascii")
-        write_neo(output / f"{short}.neo", game, (p, s, m, v, b"", c))
-        archive(output / f"{short}.zip", {
-            f"{short}-p1.bin": p[:0x100000], f"{short}-p2.bin": p[0x100000:],
-            f"{short}-s1.bin": s, f"{short}-m1.bin": m, f"{short}-v1.bin": v,
-            f"{short}-c1.bin": bytes(c[::2]), f"{short}-c2.bin": bytes(c[1::2]),
-        })
+        write_neo(output / f"{short}.neo", game, regions)
+        write_split_zip(output / f"{short}.zip", short, regions)
     write_neo(output / "diagnostics.neo", "Diagnostics", diagnostics())
+    for name, kib in [("program-banks", 5120), ("oversized-program", 5632)]:
+        regions = program_banking(kib * 1024)
+        write_neo(output / f"{name}.neo", name, regions)
+        write_split_zip(output / f"{name}.zip", name, regions)
     files = sorted([*output.glob("*.neo"), *output.glob("*.zip"), *output.glob("*.replay")])
     hashes = "".join(f"{sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in files)
     if verify and hashes != (HERE / "SHA256SUMS").read_text():

@@ -58,6 +58,21 @@ def verify_sprite_pixels(path):
         assert tuple(pixels[offset:offset + 3]) == color, (x, y, color)
 
 
+def verify_program_banking(binary):
+    neo, actual = run(binary, "aes", "program-banks", "neo", 1, "-")
+    split, _ = run(binary, "aes", "program-banks", "zip", 1, "-")
+    assert neo == split, (neo, split)
+    assert actual["work_prefix"] == "b105f1ed111122223333444411114ead", neo
+    for extension in ("neo", "zip"):
+        result = subprocess.run(
+            [binary, "aes", GENERATED / "aes-bios.zip", GENERATED / f"oversized-program.{extension}", "1"],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == 1, (extension, result.stdout, result.stderr)
+        assert "P ROM exceeds the 5 MiB program map" in result.stderr, result.stderr
+    print("5 MiB program banks verified and oversized programs rejected in both formats")
+
+
 def main():
     target = ROOT / "target"
     binary = target / "release" / "neogeo-runner"
@@ -65,6 +80,7 @@ def main():
                     "--target-dir", target], cwd=ROOT, check=True)
     outputs = target / "evidence"
     outputs.mkdir(exist_ok=True)
+    verify_program_banking(binary)
     for mode, verification in CASES.items():
         game = verification["game"]
         short = ROOT / "fixtures" / f"{game}.replay"

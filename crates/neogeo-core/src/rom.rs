@@ -8,6 +8,11 @@ use zip::{CompressionMethod, ZipArchive};
 
 const KIB: usize = 1024;
 const MIB: usize = 1024 * KIB;
+pub(crate) const PROGRAM_BANK_SIZE: usize = MIB;
+pub(crate) const PROGRAM_BANK_MASK: u8 = 0b11;
+pub(crate) const MAX_PROGRAM_BANK_OFFSET: usize =
+    (PROGRAM_BANK_MASK as usize + 1) * PROGRAM_BANK_SIZE;
+const MAX_PROGRAM_SIZE: usize = PROGRAM_BANK_SIZE + MAX_PROGRAM_BANK_OFFSET;
 const NEO_HEADER: usize = 4 * KIB;
 const MAX_MEMBERS: usize = 64;
 pub const MAX_CARTRIDGE_FILE: usize = 192 * MIB;
@@ -176,9 +181,13 @@ impl Cartridge {
 }
 
 fn validate_sizes([p, s, m, va, vb, c]: [usize; 6]) -> Result<(), ImportError> {
-    if !matches!(p, 0x80000 | 0x100000) && !(2 * MIB..=9 * MIB).contains(&p) || p % (512 * KIB) != 0
-    {
-        return invalid("unsupported P ROM size (expected 512 KiB or 1–9 MiB)");
+    if p > MAX_PROGRAM_SIZE {
+        return invalid("P ROM exceeds the 5 MiB program map");
+    }
+    if !(p == 512 * KIB || p == MIB || (p >= 2 * MIB && p.is_multiple_of(512 * KIB))) {
+        return invalid(
+            "unsupported P ROM size (expected 512 KiB, 1 MiB, or 2–5 MiB in 512 KiB steps)",
+        );
     }
     if !matches!(s, 0x8000 | 0x10000 | 0x20000) {
         return invalid("unsupported S ROM size (expected 32, 64 or 128 KiB)");
